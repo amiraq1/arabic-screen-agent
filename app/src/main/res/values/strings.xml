@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مساعد الشاشة الشخصي</string>
+    <string name="app_short_title">مساعد الشاشة</string>
+    <string name="app_subtitle">قراءة نصية ذكية بدون تصوير شاشة</string>
+    <string name="title_settings">إعدادات مزود الذكاء الاصطناعي</string>
+    <string name="title_permissions">الصلاحيات والتحكم</string>
+    <string name="cd_permissions_button">فتح شاشة الصلاحيات والتحكم</string>
+    <string name="cd_settings_button">فتح إعدادات مزود الذكاء الاصطناعي</string>
+    <string name="cd_back_button">رجوع إلى الشاشة الرئيسية</string>
+    <string name="cd_mic_button">أمر صوتي مباشر بالميكروفون</string>
+    <string name="cd_execute_button">بدء تنفيذ المهمة</string>
+    <string name="permissions_intro_banner">تحكمك الكامل أولاً: لا يمنح التطبيق أي صلاحية تلقائياً ولا يفرض عليك قبول أي إذن. عند اختيار أي صلاحية سيظهر لك شرح واضح قبل نافذة أندرويد، وإذا رفضتُ فسيُحترم قرارك. لا تُستخدم الكاميرا أو المايكروفون أو الموقع حالياً، ولا تُرسل أي بيانات للإنترنت دون تفعيلك وموافقتك المسبقة.</string>
+    <string name="accessibility_service_label">مساعد الشاشة الشخصي</string>
+    <string name="accessibility_service_description">يقرأ عناصر الواجهة النصية فقط لمساعدتك في تنفيذ مهام مثل البحث في خرائط Google دون روت، مع زر إيقاف فوري وحظر الشاشات الحساسة.</string>
+    <string name="default_maps_task">افتح خرائط Google وابحث عن أقرب صيدلية</string>
+    <string name="task_helper_example">مثال: افتح خرائط Google وابحث عن أقرب صيدلية</string>
+    <string name="hyperos_safety_note">ضمان الأمان والخصوصية: القراءة نصية فقط بدون تصوير للشاشة، مع حظر كلمات المرور، الحقول الحساسة، النوافذ المتداخلة، وشاشة تطبيقنا نفسه. لأن أندرويد لا يتيح التحقق من FLAG_SECURE لنوافذ التطبيقات الأخرى بدون تصوير، تُعامل حالتها كغير معروفة ولا تُعرض كآمنة؛ الوضع المحلي افتراضي ولا يرسل بيانات، والوضع الخارجي يعمل بموافقتك الصريحة مع إمكانية إلغائها في أي وقت. على HyperOS عند الحاجة: فعّل «السماح بالإعدادات المقيدة» من قائمة (⋮) في معلومات التطبيق.</string>
+    <string name="settings_billing_notice">الوضع المحلي هو الافتراضي ولا يحتاج مفتاح &#x2066;API&#x2069; أو إنترنت. استخدام &#x2066;OpenRouter&#x2069; أو مزوّد متوافق مع &#x2066;OpenAI&#x2069; اختيارياً يرسل أمرك ونصوص شاشة خرائط &#x2066;Google&#x2069; وتترتب عليه تكلفة حسب مزودك، واشتراكات التطبيقات العادية لا تتضمن رصيد &#x2066;API&#x2069;.</string>
+    <string name="settings_privacy_summary">تحذير مهم: بما أن أندرويد لا يتيح التأكد من &#x2066;FLAG_SECURE&#x2069; لنوافذ التطبيقات الأخرى دون تصوير شاشة، لا تُعد الشاشة آمنة تلقائياً. عند تفعيل الخيار أدناه، قد تُرسل مهمتك ونصوص الشاشة مباشرةً دون طلب مراجعة النص قبل كل خطوة. تنقية النصوص وموافقتك لا تضمنان خلو البيانات من معلومات خاصة. يمكنك إلغاء الموافقة في أي وقت من الإعدادات أو الشاشة الرئيسية أو النافذة العائمة.</string>
+    <string name="settings_provider_local_title">الوضع المحلي التجريبي (الافتراضي)</string>
+    <string name="settings_provider_local_desc">بدون إنترنت أو &#x2066;API&#x2069; • يدعم حالياً البحث عن «أقرب صيدلية» في خرائط &#x2066;Google&#x2069; فقط.</string>
+    <string name="settings_provider_openrouter_title">&#x2066;OpenRouter&#x2069; (اختياري)</string>
+    <string name="settings_provider_openrouter_desc">بوابة &#x2066;HTTPS&#x2069; متوافقة مع &#x2066;OpenAI&#x2069;</string>
+    <string name="settings_provider_openai_title">مزوّد متوافق مع &#x2066;OpenAI&#x2069; (مخصص)</string>
+    <string name="settings_provider_openai_desc">بوابة &#x2066;HTTPS&#x2069; مخصصة عبر مسار &#x2066;/chat/completions&#x2069;.</string>
+    <string name="settings_provider_gemini_title">&#x2066;Google Gemini REST API&#x2069;</string>
+    <string name="settings_provider_gemini_desc">اتصال مباشر عبر واجهة &#x2066;Gemini&#x2069;</string>
+    <string name="settings_local_mode_body">في الوضع المحلي لا يحتاج التطبيق إلى عنوان خادم أو معرّف نموذج أو مفتاح &#x2066;API&#x2069;، ولا يرسل أي نصوص خارج الهاتف. إذا أردت إعداد مزود خارجي، اختر أحد البطاقات أعلاه.</string>
+    <string name="settings_model_id_hint">معرّف النموذج (&#x2066;Model ID&#x2069;)</string>
+    <string name="settings_model_id_helper">أدخل معرّف النموذج، مثل: &#x2066;openai/gpt-6-luna&#x2069;</string>
+    <string name="settings_base_url_hint">عنوان الخادم (&#x2066;Base URL&#x2069;)</string>
+    <string name="settings_base_url_helper_openai">مثال: &#x2066;https://api.openai.com/v1&#x2069;</string>
+    <string name="settings_base_url_helper_openrouter">عنوان &#x2066;OpenRouter&#x2069; الرسمي مقفول على &#x2066;https://openrouter.ai/api/v1&#x2069; لحماية مفتاحك</string>
+    <string name="settings_base_url_helper_gemini">مثال: &#x2066;https://generativelanguage.googleapis.com/v1beta&#x2069;</string>
+    <string name="settings_api_key_hint">مفتاح الـ &#x2066;API&#x2069; (مخفي افتراضياً)</string>
+    <string name="settings_api_key_helper">يُخزّن مشفراً عبر &#x2066;Android Keystore&#x2069; ولا يُعرض كاملاً بعد حفظه</string>
+    <string name="settings_test_connection_button">اختبار الاتصال</string>
+    <string name="settings_test_connection_running">جاري اختبار الاتصال…</string>
+    <string name="settings_test_connection_disclosure">ملاحظة: «اختبار الاتصال» يرسل طلباً تجريبياً قصيراً وثابتاً إلى المزوّد المحدد بمهلة ١٥ ثانية (دون إرسال نص الشاشة أو المهمة أو السجل) وقد يستهلك رصيد &#x2066;API&#x2069;. نجاح الاختبار لا يفعّل مشاركة الشاشة أو تنفيذ المهام الخارجية.</string>
+    <string name="settings_consent_checkbox">تفعيل الإرسال الخارجي الاختياري (أفهم أن أمري ونصوص خرائط &#x2066;Google&#x2069; قد تُرسل للمزود بدون مراجعة قبل كل خطوة، مع تعذّر التحقق من &#x2066;FLAG_SECURE&#x2069; وعدم ضمان خلوها من معلومات خاصة، ويمكنني الإلغاء في أي وقت).</string>
+    <string name="voice_privacy_note">يبدأ الاستماع عند الضغط على الميكروفون فقط ولا تُحفظ التسجيلات الصوتية؛ قد ترسل خدمة التعرف بالهاتف الصوت خارج الجهاز.</string>
+    <string name="settings_accessibility_steps">١) افتح «إعدادات الوصول» ← التطبيقات المحمّلة ← فعّل «مساعد الشاشة الشخصي».\n٢) إذا ظهر «إعداد مقيد» على HyperOS: افتح «معلومات التطبيق» ← قائمة (⋮) ← «السماح بالإعدادات المقيدة».\n٣) يمكنك إطفاء الخدمة فور انتهاء التجربة.</string>
+</resources>

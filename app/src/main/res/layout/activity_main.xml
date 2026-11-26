@@ -1,0 +1,668 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/md_theme_background"
+    android:layoutDirection="rtl"
+    android:orientation="vertical">
+
+    <!-- الشريط العلوي -->
+    <LinearLayout
+        android:id="@+id/appBarLayout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/md_theme_background"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="?attr/actionBarSize"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:text="@string/app_short_title"
+                    android:textAppearance="?attr/textAppearanceTitleLarge"
+                    android:textColor="@color/md_theme_onSurface"
+                    android:textStyle="bold" />
+
+                <!-- شارة المزوّد القابلة للنقر -->
+                <LinearLayout
+                    android:id="@+id/layoutProviderPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_status_pill"
+                    android:backgroundTint="@color/status_neutral_container"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackgroundBorderless"
+                    android:gravity="center_vertical"
+                    android:minHeight="32dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="4dp">
+
+                    <ImageView
+                        android:id="@+id/ivHeaderProviderDot"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_marginEnd="6dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/bg_status_dot"
+                        app:tint="@color/status_neutral_accent" />
+
+                    <TextView
+                        android:id="@+id/tvHeaderProviderName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="الوضع المحلي (تجريبي)"
+                        android:textAppearance="?attr/textAppearanceLabelMedium"
+                        android:textColor="@color/status_on_neutral_container"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnToolbarPermissions"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_permissions_button"
+                android:src="@drawable/ic_shield_check"
+                app:tint="@color/md_theme_primary" />
+
+            <ImageButton
+                android:id="@+id/btnToolbarSettings"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_settings_button"
+                android:src="@drawable/ic_settings"
+                app:tint="@color/md_theme_onSurface" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/md_theme_outlineVariant" />
+    </LinearLayout>
+
+    <!-- مساحة الحوار والحالة الوسطى -->
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/mainScrollView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="16dp">
+
+            <!-- تنبيه خدمة الوصول (يظهر فقط عندما تكون غير مفعّلة) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAccessibilityAlert"
+                style="@style/Widget.Agent.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone"
+                app:strokeColor="@color/status_warning_accent">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:layout_marginEnd="8dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_accessibility"
+                            app:tint="@color/status_warning_accent" />
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="خدمة إمكانية الوصول غير مفعّلة"
+                            android:textAppearance="?attr/textAppearanceTitleSmall"
+                            android:textColor="@color/md_theme_onSurface"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvAccessibilityAlertBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingMultiplier="1.25"
+                        android:text="يلزم تفعيل الخدمة لقراءة نصوص الشاشة داخل خرائط Google دون تصوير شاشة."
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="@color/md_theme_onSurfaceVariant" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnActivateAccessibility"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp"
+                            android:text="تفعيل"
+                            app:cornerRadius="14dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnHyperOsHelp"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:minHeight="48dp"
+                            android:text="مساعدة HyperOS" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- شريط إلغاء الموافقة السريع عند تفعيل مزود خارجي -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardExternalConsentBar"
+                style="@style/Widget.Agent.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone"
+                app:strokeColor="@color/status_warning_accent">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:id="@+id/tvExternalConsentNote"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.25"
+                        android:text="الإرسال الخارجي مفعّل بموافقتك داخل خرائط Google (FLAG_SECURE غير قابل للتحقق). يمكنك إلغاء الموافقة في أي وقت."
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="@color/status_on_warning_container" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRevokeConsentMain"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:minHeight="48dp"
+                        android:text="إلغاء الموافقة وإيقاف الإرسال"
+                        android:textColor="@color/stop_button_bg"
+                        app:cornerRadius="14dp"
+                        app:strokeColor="@color/stop_button_bg" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- تنبيه دعم الوضع المحلي / سياسة الأمان لأمر غير مدعوم محلياً -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardInputNotice"
+                style="@style/Widget.Agent.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:accessibilityLiveRegion="polite"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/status_warning_container"
+                app:strokeColor="@color/status_warning_accent">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:id="@+id/tvInputNotice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.25"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="@color/status_on_warning_container" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnInputNoticeSettings"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="48dp"
+                        android:text="مراجعة إعدادات المزوّد"
+                        android:textColor="@color/md_theme_primary" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- حالة الاستعداد: كيف أساعدك اليوم؟ + اختصارات -->
+            <LinearLayout
+                android:id="@+id/layoutIdleState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="18dp"
+                android:paddingBottom="8dp">
+
+                <LinearLayout
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="@drawable/bg_status_pill"
+                    android:backgroundTint="@color/md_theme_primaryContainer"
+                    android:gravity="center">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_smart_toy"
+                        app:tint="@color/md_theme_primary" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:accessibilityHeading="true"
+                    android:text="كيف أساعدك اليوم؟"
+                    android:textAppearance="?attr/textAppearanceHeadlineSmall"
+                    android:textColor="@color/md_theme_onSurface"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingMultiplier="1.25"
+                    android:text="مساعد نصي بالعربية بدون تصوير شاشة، محصور حالياً داخل خرائط Google."
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="@color/md_theme_onSurfaceVariant" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupShortcuts"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    app:chipSpacingHorizontal="8dp"
+                    app:chipSpacingVertical="8dp">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipShortcutPharmacy"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="أقرب صيدلية"
+                        app:chipBackgroundColor="@color/md_theme_surface"
+                        app:chipCornerRadius="20dp"
+                        app:chipStrokeColor="@color/md_theme_outlineVariant"
+                        app:chipStrokeWidth="1dp"
+                        app:ensureMinTouchTargetSize="true" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipShortcutFuel"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="أقرب محطة وقود"
+                        app:chipBackgroundColor="@color/md_theme_surface"
+                        app:chipCornerRadius="20dp"
+                        app:chipStrokeColor="@color/md_theme_outlineVariant"
+                        app:chipStrokeWidth="1dp"
+                        app:ensureMinTouchTargetSize="true" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipShortcutAllowedApps"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="التطبيقات المسموحة"
+                        app:chipBackgroundColor="@color/md_theme_surface"
+                        app:chipCornerRadius="20dp"
+                        app:chipIcon="@drawable/ic_shield_check"
+                        app:chipStrokeColor="@color/md_theme_outlineVariant"
+                        app:chipStrokeWidth="1dp"
+                        app:ensureMinTouchTargetSize="true" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipShortcutLogs"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="سجل التنفيذ"
+                        app:chipBackgroundColor="@color/md_theme_surface"
+                        app:chipCornerRadius="20dp"
+                        app:chipIcon="@drawable/ic_history"
+                        app:chipStrokeColor="@color/md_theme_outlineVariant"
+                        app:chipStrokeWidth="1dp"
+                        app:ensureMinTouchTargetSize="true" />
+                </com.google.android.material.chip.ChipGroup>
+            </LinearLayout>
+
+            <!-- منطقة عرض المهمة الحالية أو نتيجتها -->
+            <LinearLayout
+                android:id="@+id/layoutConversationThread"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardUserBubble"
+                    style="@style/Widget.Agent.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:cardBackgroundColor="@color/md_theme_primaryContainer"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="أمرك"
+                            android:textAppearance="?attr/textAppearanceLabelMedium"
+                            android:textColor="@color/md_theme_onPrimaryContainer"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvSubmittedTask"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:lineSpacingMultiplier="1.25"
+                            android:textAppearance="?attr/textAppearanceBodyLarge"
+                            android:textColor="@color/md_theme_onPrimaryContainer" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardExecutionBubble"
+                    style="@style/Widget.Agent.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:accessibilityLiveRegion="polite">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivAgentStateDot"
+                                android:layout_width="10dp"
+                                android:layout_height="10dp"
+                                android:layout_marginEnd="8dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/bg_status_dot"
+                                app:tint="@color/md_theme_primary" />
+
+                            <TextView
+                                android:id="@+id/tvAgentStateTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="حالة المهمة"
+                                android:textAppearance="?attr/textAppearanceTitleSmall"
+                                android:textColor="@color/md_theme_onSurface"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvExecutionStep"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:background="@drawable/bg_status_pill"
+                                android:backgroundTint="@color/status_info_container"
+                                android:paddingHorizontal="10dp"
+                                android:paddingVertical="4dp"
+                                android:textAppearance="?attr/textAppearanceLabelMedium"
+                                android:textColor="@color/status_on_info_container"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvScopeChip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/bg_status_pill"
+                            android:backgroundTint="@color/status_neutral_container"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:text="النطاق المسموح: خرائط Google فقط"
+                            android:textAppearance="?attr/textAppearanceLabelSmall"
+                            android:textColor="@color/status_on_neutral_container" />
+
+                        <TextView
+                            android:id="@+id/tvAgentState"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:lineSpacingMultiplier="1.3"
+                            android:textAppearance="?attr/textAppearanceBodyLarge"
+                            android:textColor="@color/md_theme_onSurface" />
+
+                        <LinearLayout
+                            android:id="@+id/layoutResultActions"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnResultOpenLogs"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="سجل التنفيذ"
+                                app:cornerRadius="14dp"
+                                app:icon="@drawable/ic_history"
+                                app:iconGravity="textStart" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnNewConversation"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="أمر جديد"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <!-- شريط الإدخال السفلي أو زر الإيقاف الفوري أثناء التنفيذ -->
+    <LinearLayout
+        android:id="@+id/bottomInputDock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/md_theme_background"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/tvVoiceStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:accessibilityLiveRegion="polite"
+            android:lineSpacingMultiplier="1.2"
+            android:paddingHorizontal="6dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="@color/md_theme_primary"
+            android:visibility="gone" />
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardInputCapsule"
+            style="@style/Widget.Agent.InputCapsule"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="6dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="8dp">
+
+                <EditText
+                    android:id="@+id/etTaskPrompt"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="اكتب أمرك بالعربية لخرائط Google..."
+                    android:importantForAutofill="no"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:lineSpacingMultiplier="1.2"
+                    android:maxLines="4"
+                    android:minHeight="48dp"
+                    android:paddingVertical="8dp"
+                    android:textAlignment="viewStart"
+                    android:textAppearance="?attr/textAppearanceBodyLarge"
+                    android:textColor="@color/md_theme_onSurface"
+                    android:textColorHint="@color/md_theme_onSurfaceVariant" />
+
+                <ImageButton
+                    android:id="@+id/btnVoiceCommand"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="4dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mic_button"
+                    android:src="@drawable/ic_mic"
+                    android:visibility="gone"
+                    app:tint="@color/md_theme_onSurfaceVariant" />
+
+                <ImageButton
+                    android:id="@+id/btnStartTask"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_status_pill"
+                    android:backgroundTint="@color/md_theme_primary"
+                    android:contentDescription="@string/cd_execute_button"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_send_rtl"
+                    app:tint="@color/md_theme_onPrimary" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <TextView
+            android:id="@+id/tvVoicePrivacyNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:lineSpacingMultiplier="1.2"
+            android:paddingHorizontal="8dp"
+            android:text="@string/voice_privacy_note"
+            android:textAppearance="?attr/textAppearanceLabelSmall"
+            android:textColor="@color/md_theme_onSurfaceVariant"
+            android:visibility="gone" />
+
+        <!-- أزرار الإيقاف الفوري أثناء التنفيذ -->
+        <LinearLayout
+            android:id="@+id/layoutRunningDock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRevokeConsentRunning"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:minHeight="48dp"
+                android:text="إلغاء الموافقة وإيقاف الإرسال"
+                android:textColor="@color/status_warning_accent"
+                android:visibility="gone"
+                app:cornerRadius="24dp"
+                app:strokeColor="@color/status_warning_accent" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnStopTask"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="54dp"
+                android:text="إيقاف فوري"
+                android:textColor="@color/stop_button_fg"
+                android:textStyle="bold"
+                app:backgroundTint="@color/stop_button_bg"
+                app:cornerRadius="28dp"
+                app:icon="@drawable/ic_stop"
+                app:iconGravity="textStart"
+                app:iconTint="@color/stop_button_fg" />
+        </LinearLayout>
+    </LinearLayout>
+
+</LinearLayout>

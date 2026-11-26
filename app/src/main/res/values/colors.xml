@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light Mode Palette -->
+    <color name="md_theme_primary">#4F46E5</color>
+    <color name="md_theme_onPrimary">#FFFFFF</color>
+    <color name="md_theme_primaryContainer">#EEF2FF</color>
+    <color name="md_theme_onPrimaryContainer">#1E1B4B</color>
+
+    <color name="md_theme_secondary">#475569</color>
+    <color name="md_theme_onSecondary">#FFFFFF</color>
+    <color name="md_theme_secondaryContainer">#F1F5F9</color>
+    <color name="md_theme_onSecondaryContainer">#0F172A</color>
+
+    <color name="md_theme_background">#F8FAFC</color>
+    <color name="settings_topbar_bg">#F8FAFC</color>
+    <color name="md_theme_surface">#FFFFFF</color>
+    <color name="md_theme_surfaceVariant">#F1F5F9</color>
+    <color name="input_surface">#F1F5F9</color>
+    <color name="md_theme_onSurface">#0F172A</color>
+    <color name="md_theme_onSurfaceVariant">#475569</color>
+    <color name="md_theme_outline">#94A3B8</color>
+    <color name="md_theme_outlineVariant">#E2E8F0</color>
+
+    <color name="md_theme_error">#DC2626</color>
+    <color name="md_theme_onError">#FFFFFF</color>
+    <color name="md_theme_errorContainer">#FEE2E2</color>
+    <color name="md_theme_onErrorContainer">#7F1D1D</color>
+
+    <color name="stop_button_bg">#DC2626</color>
+    <color name="stop_button_idle_bg">#B91C1C</color>
+    <color name="stop_button_fg">#FFFFFF</color>
+
+    <color name="status_success_container">#DCFCE7</color>
+    <color name="status_on_success_container">#14532D</color>
+    <color name="status_success_accent">#16A34A</color>
+
+    <color name="status_warning_container">#FEF3C7</color>
+    <color name="status_on_warning_container">#78350F</color>
+    <color name="status_warning_accent">#D97706</color>
+
+    <color name="status_info_container">#EEF2FF</color>
+    <color name="status_on_info_container">#312E81</color>
+    <color name="status_info_accent">#4F46E5</color>
+
+    <color name="status_neutral_container">#F1F5F9</color>
+    <color name="status_on_neutral_container">#334155</color>
+    <color name="status_neutral_accent">#64748B</color>
+</resources>

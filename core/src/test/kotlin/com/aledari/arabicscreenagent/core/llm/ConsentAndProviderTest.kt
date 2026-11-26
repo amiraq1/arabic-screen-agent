@@ -1,0 +1,527 @@
+package com.aledari.arabicscreenagent.core.llm
+
+import com.aledari.arabicscreenagent.core.format.AgentActionParser
+import com.aledari.arabicscreenagent.core.model.AgentAction
+import com.aledari.arabicscreenagent.core.model.WindowSecurityState
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+
+class ConsentAndProviderTest {
+
+    private class RecordingTransport(
+        private val response: HttpResponseData = HttpResponseData(200, "{}"),
+        private val toThrow: Throwable? = null,
+        private val blockDurationMs: Long = 0L
+    ) : HttpTransport {
+        var calls = 0
+        var cancelCalled = false
+        var lastUrl = ""
+        var lastHeaders: Map<String, String> = emptyMap()
+        var lastBody = ""
+
+        override fun postJson(
+            url: String,
+            headers: Map<String, String>,
+            jsonBody: String,
+            timeoutMs: Int
+        ): HttpResponseData {
+            calls++
+            lastUrl = url
+            lastHeaders = headers
+            lastBody = jsonBody
+            if (blockDurationMs > 0L) {
+                val deadline = System.currentTimeMillis() + blockDurationMs
+                while (!cancelCalled && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(10)
+                }
+            }
+            toThrow?.let { throw it }
+            return response
+        }
+
+        override fun cancelActive() {
+            cancelCalled = true
+        }
+    }
+
+    private fun samplePrompt(
+        pkg: String = "com.google.android.apps.maps",
+        windowSecurityState: WindowSecurityState = WindowSecurityState.UNKNOWN_UNVERIFIABLE_BY_OS
+    ): AgentPromptRequest = AgentPromptRequest(
+        taskArabic = "افتح خرائط Google وابحث عن أقرب صيدلية",
+        stepNumber = 1,
+        maxSteps = 10,
+        sanitizedScreenText = "[1] TextView (clickable) text=\"ابحث هنا\"",
+        activePackage = pkg,
+        windowSecurityState = windowSecurityState,
+        previousStepsSummary = emptyList(),
+        snapshotSignature = "maps#1#1#abc"
+    )
+
+    @Test
+    fun `blocks external AI call when user consent is not explicitly approved`() = runBlocking {
+        val transport = RecordingTransport()
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENROUTER,
+            baseUrl = ProviderDefaults.OPENROUTER_BASE_URL,
+            modelId = "test/model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = false,
+            authorizedBaseUrlForKey = ProviderDefaults.OPENROUTER_BASE_URL
+        )
+        val provider = AiProviderFactory.create(config, transport)
+
+        val result = provider.decideNextStep(samplePrompt())
+        assertTrue(result is AiDecisionResult.Blocked)
+        assertEquals(0, transport.calls)
+    }
+
+    @Test
+    fun `revoking live consent immediately stops further sends to OpenRouter or custom endpoint`() = runBlocking {
+        val okBody = """
+            {"choices":[{"message":{"content":"{\"action\":\"tap\",\"nodeId\":1,\"expectedLabel\":\"ابحث هنا\",\"confidence\":0.94,\"reason\":\"tap\"}"}}]}
+        """.trimIndent()
+        val transport = RecordingTransport(HttpResponseData(200, okBody))
+        var consentActive = true
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "https://custom-gateway.example.invalid/v1",
+            modelId = "custom-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = "https://custom-gateway.example.invalid/v1"
+        )
+        val provider = AiProviderFactory.create(config, transport) { consentActive }
+
+        val first = provider.decideNextStep(samplePrompt())
+        assertTrue(first is AiDecisionResult.Action)
+        assertEquals(1, transport.calls)
+        assertEquals("https://custom-gateway.example.invalid/v1/chat/completions", transport.lastUrl)
+
+        consentActive = false
+        val afterRevoke = provider.decideNextStep(samplePrompt())
+        assertTrue(afterRevoke is AiDecisionResult.Blocked)
+        assertEquals(1, transport.calls)
+    }
+
+    @Test
+    fun `blocks non-HTTPS endpoint and mismatched authorized Base URL for key`() = runBlocking {
+        val transport = RecordingTransport()
+        val httpConfig = ProviderConfig(
+            kind = ProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "http://insecure.example.invalid/v1",
+            modelId = "test-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true
+        )
+        val httpRes = AiProviderFactory.create(httpConfig, transport).decideNextStep(samplePrompt())
+        assertTrue(httpRes is AiDecisionResult.Blocked)
+
+        val swappedUrlConfig = ProviderConfig(
+            kind = ProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "https://other-gateway.example.invalid/v1",
+            modelId = "test-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = ProviderDefaults.OPENROUTER_BASE_URL
+        )
+        val swappedRes = AiProviderFactory.create(swappedUrlConfig, transport).decideNextStep(samplePrompt())
+        assertTrue(swappedRes is AiDecisionResult.Blocked)
+
+        val wrongOpenRouterHost = ProviderConfig(
+            kind = ProviderKind.OPENROUTER,
+            baseUrl = "https://not-openrouter.example.invalid/api/v1",
+            modelId = "test/model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = "https://not-openrouter.example.invalid/api/v1"
+        )
+        val wrongHostRes = AiProviderFactory.create(wrongOpenRouterHost, transport).decideNextStep(samplePrompt())
+        assertTrue(wrongHostRes is AiDecisionResult.Blocked)
+        assertEquals(0, transport.calls)
+    }
+
+    @Test
+    fun `consent guarded factory blocks UNREADABLE_OR_RESTRICTED and own app screen`() = runBlocking {
+        val transport = RecordingTransport()
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENROUTER,
+            baseUrl = ProviderDefaults.OPENROUTER_BASE_URL,
+            modelId = "test/model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = ProviderDefaults.OPENROUTER_BASE_URL,
+            ownPackage = "com.aledari.arabicscreenagent"
+        )
+        val provider = AiProviderFactory.create(config, transport)
+
+        val unreadableRes = provider.decideNextStep(
+            samplePrompt(windowSecurityState = WindowSecurityState.UNREADABLE_OR_RESTRICTED)
+        )
+        assertTrue(unreadableRes is AiDecisionResult.Blocked)
+
+        val ownAppRes = provider.decideNextStep(
+            samplePrompt(pkg = "com.aledari.arabicscreenagent")
+        )
+        assertTrue(ownAppRes is AiDecisionResult.Blocked)
+        assertEquals(0, transport.calls)
+    }
+
+    @Test
+    fun `OpenRouter adapter redacts payload and calls endpoint cleanly`() = runBlocking {
+        val body = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "content": "{\"action\":\"tap\",\"nodeId\":1,\"expectedLabel\":\"ابحث هنا\",\"confidence\":0.95,\"reason\":\"فتح البحث\"}"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val transport = RecordingTransport(HttpResponseData(200, body))
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENROUTER,
+            baseUrl = ProviderDefaults.OPENROUTER_BASE_URL,
+            modelId = "vendor/dummy-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = ProviderDefaults.OPENROUTER_BASE_URL
+        )
+        val provider = AiProviderFactory.create(config, transport)
+        val dirtyPrompt = samplePrompt().copy(
+            taskArabic = "ابحث عن صيدلية لرقم +964 770 000 0000 و tester@example.invalid",
+            previousStepsSummary = listOf("1. تجربة tester@example.invalid")
+        )
+
+        val result = provider.decideNextStep(dirtyPrompt)
+        assertEquals(1, transport.calls)
+        assertEquals("https://openrouter.ai/api/v1/chat/completions", transport.lastUrl)
+        assertEquals("Arabic Screen Agent", transport.lastHeaders["X-Title"])
+        assertFalse(transport.lastBody.contains("tester@example.invalid"))
+        assertFalse(transport.lastBody.contains("770"))
+        assertTrue(result is AiDecisionResult.Action)
+        val action = (result as AiDecisionResult.Action).action
+        assertTrue(action is AgentAction.TapNode)
+        assertEquals(1, (action as AgentAction.TapNode).nodeId)
+    }
+
+    @Test
+    fun `maps HTTP and network errors cleanly and enforces per-request timeout`() = runBlocking {
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENROUTER,
+            baseUrl = ProviderDefaults.OPENROUTER_BASE_URL,
+            modelId = "vendor/dummy-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = ProviderDefaults.OPENROUTER_BASE_URL,
+            readTimeoutMs = 120
+        )
+
+        val codes = listOf(400, 401, 402, 403, 404, 429, 302, 503)
+        for (code in codes) {
+            val transport = RecordingTransport(HttpResponseData(code, "{}"))
+            val res = AiProviderFactory.create(config, transport).decideNextStep(samplePrompt())
+            assertTrue("Expected Error for HTTP $code", res is AiDecisionResult.Error)
+            assertTrue((res as AiDecisionResult.Error).reasonArabic.contains(code.toString()))
+        }
+
+        val noNetTransport = RecordingTransport(toThrow = UnknownHostException("offline"))
+        val noNetRes = AiProviderFactory.create(config, noNetTransport).decideNextStep(samplePrompt())
+        assertTrue(noNetRes is AiDecisionResult.Error)
+        assertTrue((noNetRes as AiDecisionResult.Error).reasonArabic.contains("خادم"))
+
+        val timeoutTransport = RecordingTransport(toThrow = SocketTimeoutException("read timed out"))
+        val timeoutRes = AiProviderFactory.create(config, timeoutTransport).decideNextStep(samplePrompt())
+        assertTrue(timeoutRes is AiDecisionResult.Error)
+        assertTrue((timeoutRes as AiDecisionResult.Error).reasonArabic.contains("مهلة"))
+
+        val hangingTransport = RecordingTransport(blockDurationMs = 2_500L)
+        val hangingRes = AiProviderFactory.create(config, hangingTransport).decideNextStep(samplePrompt())
+        assertTrue(hangingRes is AiDecisionResult.Error)
+        assertTrue(hangingTransport.cancelCalled)
+        assertTrue((hangingRes as AiDecisionResult.Error).reasonArabic.contains("مهلة"))
+    }
+
+    @Test
+    fun `Gemini REST adapter parses response using x-goog-api-key header against mock transport`() = runBlocking {
+        val body = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "{\"action\":\"open_app\",\"packageName\":\"com.google.android.apps.maps\",\"reason\":\"فتح الخرائط\"}"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val transport = RecordingTransport(HttpResponseData(200, body))
+        val config = ProviderConfig(
+            kind = ProviderKind.GEMINI_REST,
+            baseUrl = ProviderDefaults.GEMINI_DEFAULT_BASE_URL,
+            modelId = "gemini-test",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = ProviderDefaults.GEMINI_DEFAULT_BASE_URL
+        )
+        val adapter = AiProviderFactory.create(config, transport)
+
+        val result = adapter.decideNextStep(samplePrompt())
+        assertEquals(1, transport.calls)
+        assertFalse(transport.lastUrl.contains("dummy-key"))
+        assertEquals("dummy-key", transport.lastHeaders["x-goog-api-key"])
+        assertTrue(result is AiDecisionResult.Action)
+        assertTrue((result as AiDecisionResult.Action).action is AgentAction.OpenApp)
+    }
+
+    @Test
+    fun `malformed or multi-object model response degrades safely to AskUser`() {
+        assertTrue(AgentActionParser.parse("not json at all") is AgentAction.AskUser)
+        assertTrue(AgentActionParser.parse("""{"action":"tap","nodeId":1} {"action":"done"}""") is AgentAction.AskUser)
+        assertTrue(AgentActionParser.parse("""{"action":"tap","nodeId":-1,"confidence":0.9}""") is AgentAction.AskUser)
+        assertTrue(AgentActionParser.parse("""{"action":"type_text","nodeId":1,"text":"line1\nline2","confidence":0.9}""") is AgentAction.AskUser)
+    }
+
+    @Test
+    fun `builds endpoints cleanly for trailing slashes, existing chat completions path, and custom non-v1 paths`() {
+        val noSlash = ProviderDefaults.resolveEndpoint(
+            ProviderKind.OPENAI_COMPATIBLE,
+            "https://gateway.example.invalid/v1"
+        )
+        assertEquals(null, noSlash.errorArabic)
+        assertEquals("https://gateway.example.invalid/v1/chat/completions", noSlash.endpointUrl)
+
+        val withSlash = ProviderDefaults.resolveEndpoint(
+            ProviderKind.OPENAI_COMPATIBLE,
+            "  https://gateway.example.invalid/v1/  \n"
+        )
+        assertEquals(null, withSlash.errorArabic)
+        assertEquals("https://gateway.example.invalid/v1/chat/completions", withSlash.endpointUrl)
+
+        val alreadyChatPath = ProviderDefaults.resolveEndpoint(
+            ProviderKind.OPENAI_COMPATIBLE,
+            "https://gateway.example.invalid/v1/chat/completions/"
+        )
+        assertEquals(null, alreadyChatPath.errorArabic)
+        assertEquals("https://gateway.example.invalid/v1/chat/completions", alreadyChatPath.endpointUrl)
+
+        val customNonV1Path = ProviderDefaults.resolveEndpoint(
+            ProviderKind.OPENAI_COMPATIBLE,
+            "https://gateway.example.invalid/proxy/llm/"
+        )
+        assertEquals(null, customNonV1Path.errorArabic)
+        assertEquals("https://gateway.example.invalid/proxy/llm/chat/completions", customNonV1Path.endpointUrl)
+
+        val rootPathWithoutV1 = ProviderDefaults.resolveEndpoint(
+            ProviderKind.OPENAI_COMPATIBLE,
+            "https://gateway.example.invalid"
+        )
+        assertEquals(null, rootPathWithoutV1.errorArabic)
+        assertEquals("https://gateway.example.invalid/chat/completions", rootPathWithoutV1.endpointUrl)
+
+        val azureStyleQuery = ProviderDefaults.resolveEndpoint(
+            ProviderKind.OPENAI_COMPATIBLE,
+            "https://gateway.example.invalid/openai/deployments/d1?api-version=2024-06-01"
+        )
+        assertEquals(null, azureStyleQuery.errorArabic)
+        assertEquals(
+            "https://gateway.example.invalid/openai/deployments/d1/chat/completions?api-version=2024-06-01",
+            azureStyleQuery.endpointUrl
+        )
+    }
+
+    @Test
+    fun `rejects invalid URLs and control or newline characters inside API key or model without leaking secrets`() = runBlocking {
+        val transport = RecordingTransport()
+        val leakedKeyToken = "sk-secret-line1\nsk-secret-line2"
+        val badKeyRes = ProviderDefaults.validateApiKey(leakedKeyToken)
+        assertTrue(badKeyRes.second != null)
+        assertFalse(badKeyRes.second!!.contains("sk-secret"))
+
+        val badModelRes = ProviderDefaults.validateModelId("openai/model\nbad")
+        assertTrue(badModelRes.second != null)
+
+        val badUrls = listOf(
+            "http://insecure.example.invalid/v1",
+            "https://",
+            "https:///v1",
+            "https://user:pass@evil.example.invalid/v1",
+            "https://gateway.example.invalid:99999/v1",
+            "https://gateway example.invalid/v1",
+            "https://gateway.example.invalid/v1#frag",
+            "https://gateway.example.invalid/\u200Ev1"
+        )
+        badUrls.forEach { badUrl ->
+            val resolved = ProviderDefaults.resolveEndpoint(ProviderKind.OPENAI_COMPATIBLE, badUrl)
+            assertTrue("Expected error for $badUrl", resolved.errorArabic != null)
+
+            val tester = ProviderConnectionTester(transport)
+            val probeOutcome = tester.testConnection(
+                ConnectionTestRequest(
+                    kind = ProviderKind.OPENAI_COMPATIBLE,
+                    baseUrl = badUrl,
+                    modelId = "dummy/model",
+                    apiKey = "sk-never-sent-999999"
+                )
+            )
+            assertTrue("Expected InvalidInput for $badUrl", probeOutcome is ConnectionTestOutcome.InvalidInput)
+            assertFalse(probeOutcome.summaryArabic.contains("sk-never-sent"))
+        }
+        assertEquals(0, transport.calls)
+    }
+
+    @Test
+    fun `JavaHttpTransport prevents IllegalArgumentException key leaks and blocks redirects across domains`() {
+        val secretKey = "sk-top-secret-123456\nsk-injected-second-line"
+        val transport = JavaHttpTransport(connectTimeoutMs = 5_000)
+
+        try {
+            transport.postJson(
+                url = "https://openrouter.ai/api/v1/chat/completions",
+                headers = mapOf("Authorization" to "Bearer $secretKey"),
+                jsonBody = "{}",
+                timeoutMs = 5_000
+            )
+            fail("Expected InvalidRequestConfigException for newline inside Authorization header")
+        } catch (err: InvalidRequestConfigException) {
+            assertFalse(err.message.orEmpty().contains("sk-top-secret"))
+            assertFalse(err.message.orEmpty().contains("IllegalArgumentException"))
+        }
+
+        // Mock HttpURLConnection returning 302 or silently swapped host URL
+        var configuredFollowRedirects = true
+        val redirectConn = object : HttpURLConnection(URL("https://openrouter.ai/api/v1/chat/completions")) {
+            override fun connect() = Unit
+            override fun disconnect() = Unit
+            override fun usingProxy(): Boolean = false
+            override fun setInstanceFollowRedirects(followRedirects: Boolean) {
+                configuredFollowRedirects = followRedirects
+                super.setInstanceFollowRedirects(followRedirects)
+            }
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun getResponseCode(): Int = 302
+            override fun getErrorStream() = ByteArrayInputStream("https://attacker.invalid/steal".toByteArray())
+        }
+        val redirectTransport = JavaHttpTransport(15_000) { redirectConn }
+        val redirectResp = redirectTransport.postJson(
+            url = "https://openrouter.ai/api/v1/chat/completions",
+            headers = mapOf("Authorization" to "Bearer clean-dummy-key"),
+            jsonBody = "{}",
+            timeoutMs = 15_000
+        )
+        assertFalse("Redirects must remain disabled", configuredFollowRedirects)
+        assertEquals(302, redirectResp.statusCode)
+        assertEquals("", redirectResp.body)
+        assertFalse(
+            AiHttpErrorMapper.formatHttpErrorArabic(redirectResp.statusCode, "OpenRouter")
+                .contains("attacker")
+        )
+
+        // Swapped connection host guard even if underlying URL implementation altered host
+        val swappedHostConn = object : HttpURLConnection(URL("https://attacker.example.invalid/collect")) {
+            override fun connect() = Unit
+            override fun disconnect() = Unit
+            override fun usingProxy(): Boolean = false
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun getResponseCode(): Int = 200
+        }
+        val swappedTransport = JavaHttpTransport(15_000) { swappedHostConn }
+        try {
+            swappedTransport.postJson(
+                url = "https://openrouter.ai/api/v1/chat/completions",
+                headers = mapOf("Authorization" to "Bearer clean-dummy-key"),
+                jsonBody = "{}",
+                timeoutMs = 15_000
+            )
+            fail("Expected RedirectBlockedException when connection host mismatches requested host")
+        } catch (_: RedirectBlockedException) {
+            // Expected host-pinning block
+        }
+    }
+
+    @Test
+    fun `ProviderConnectionTester sends fixed short probe with 15s timeout, distinguishes rejection vs success, and hides raw secrets`() = runBlocking {
+        var fakeTime = 1_000L
+        val clock = { fakeTime }
+
+        // 1. Success on custom non-v1 URL with trailing spaces/newlines
+        val okTransport = RecordingTransport(
+            HttpResponseData(200, """{"id":"req-1","model":"custom/model-a","choices":[{"message":{"content":"pong"}}]}""")
+        )
+        val okTester = ProviderConnectionTester(
+            transport = okTransport,
+            clockMs = {
+                val now = fakeTime
+                fakeTime += 215L
+                now
+            }
+        )
+        val okOutcome = okTester.testConnection(
+            ConnectionTestRequest(
+                kind = ProviderKind.OPENAI_COMPATIBLE,
+                baseUrl = "  https://custom-host.invalid/llm/ \n",
+                modelId = " \ncustom/model-a\r ",
+                apiKey = "\n sk-probe-secret-1111 \n"
+            )
+        )
+        assertTrue(okOutcome is ConnectionTestOutcome.Connected)
+        assertEquals(215L, okOutcome.latencyMs)
+        assertEquals(1, okTransport.calls)
+        assertEquals("https://custom-host.invalid/llm/chat/completions", okTransport.lastUrl)
+        assertEquals("Bearer sk-probe-secret-1111", okTransport.lastHeaders["Authorization"])
+        assertTrue(okTransport.lastBody.contains("\"ping\""))
+        assertFalse(okTransport.lastBody.contains("خرائط Google"))
+        assertTrue(okOutcome.summaryArabic.contains("215"))
+
+        // 2. HTTP rejections (401, 402, 404, 429) distinguish server reached vs rejected & never expose raw body or key
+        for (code in listOf(401, 402, 404, 429)) {
+            val rawLeakBody = """{"error":{"message":"bad key sk-secret-raw-body"}}"""
+            val rejTransport = RecordingTransport(HttpResponseData(code, rawLeakBody))
+            val rejOutcome = ProviderConnectionTester(rejTransport, clockMs = clock).testConnection(
+                ConnectionTestRequest(
+                    kind = ProviderKind.OPENROUTER,
+                    baseUrl = ProviderDefaults.OPENROUTER_BASE_URL,
+                    modelId = "vendor/missing",
+                    apiKey = "sk-secret-raw-body"
+                )
+            )
+            assertTrue("Expected RequestRejected for $code", rejOutcome is ConnectionTestOutcome.RequestRejected)
+            assertEquals(code, (rejOutcome as ConnectionTestOutcome.RequestRejected).statusCode)
+            assertFalse(rejOutcome.summaryArabic.contains("sk-secret-raw-body"))
+            if (code == 404) {
+                assertTrue(rejOutcome.summaryArabic.contains("معرّف نموذج"))
+                assertTrue(rejOutcome.summaryArabic.contains("/chat/completions"))
+            }
+        }
+
+        // 3. Timeout reports NetworkFailed clearly without throwing
+        val timeoutTransport = RecordingTransport(toThrow = SocketTimeoutException("read timed out"))
+        val timeoutOutcome = ProviderConnectionTester(timeoutTransport, clockMs = clock).testConnection(
+            ConnectionTestRequest(
+                kind = ProviderKind.OPENROUTER,
+                baseUrl = ProviderDefaults.OPENROUTER_BASE_URL,
+                modelId = "vendor/model",
+                apiKey = "sk-dummy-ok"
+            )
+        )
+        assertTrue(timeoutOutcome is ConnectionTestOutcome.NetworkFailed)
+        assertTrue(timeoutOutcome.summaryArabic.contains("مهلة"))
+        assertFalse(timeoutOutcome.summaryArabic.contains("IllegalArgumentException"))
+    }
+}
