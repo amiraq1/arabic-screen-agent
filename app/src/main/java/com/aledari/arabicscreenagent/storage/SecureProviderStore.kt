@@ -28,7 +28,8 @@ class SecureProviderStore(context: Context) {
             .getOrDefault(ProviderKind.LOCAL_DRY_RUN)
         val baseUrl = ProviderDefaults.trimEdges(prefs.getString(KEY_BASE_URL, "").orEmpty())
         val modelId = ProviderDefaults.trimEdges(prefs.getString(KEY_MODEL_ID, "").orEmpty())
-        val consent = prefs.getBoolean(KEY_CONSENT, false)
+        val persistedConsent = prefs.getBoolean(KEY_CONSENT, false)
+        val consent = kind != ProviderKind.LOCAL_DRY_RUN && (persistedConsent || SessionConsentStore.isApproved())
         val encryptedKey = prefs.getString(KEY_API_KEY_ENC, "").orEmpty()
         val apiKey = if (encryptedKey.isNotBlank()) ProviderDefaults.trimEdges(decrypt(encryptedKey)) else ""
         val authorizedUrl = if (apiKey.isNotBlank()) {
@@ -57,14 +58,16 @@ class SecureProviderStore(context: Context) {
         } else {
             ""
         }
-        prefs.edit()
+        val persistedConsent = config.kind != ProviderKind.LOCAL_DRY_RUN && config.externalScreenSharingApproved
+        SessionConsentStore.setApproved(persistedConsent)
+        val editor = prefs.edit()
             .putString(KEY_KIND, config.kind.name)
             .putString(KEY_BASE_URL, trimmedBaseUrl)
             .putString(KEY_MODEL_ID, trimmedModelId)
-            .putBoolean(KEY_CONSENT, config.externalScreenSharingApproved)
+            .putBoolean(KEY_CONSENT, persistedConsent)
             .putString(KEY_API_KEY_ENC, encryptedKey)
             .putString(KEY_AUTHORIZED_BASE_URL, boundUrl)
-            .apply()
+        editor.commit()
     }
 
     private fun getOrCreateSecretKey(): SecretKey {

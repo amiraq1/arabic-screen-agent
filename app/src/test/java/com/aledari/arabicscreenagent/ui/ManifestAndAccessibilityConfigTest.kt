@@ -22,25 +22,30 @@ class ManifestAndAccessibilityConfigTest {
     }
 
     @Test
-    fun `accessibility config keeps screenshots disabled and manifest declares only approved optional permissions`() {
+    fun `accessibility config keeps screenshots disabled, allows all apps without packageNames filter, and manifest declares minimal permissions`() {
         val accessibilityXml = resolveAppFile("src/main/res/xml/agent_accessibility_config.xml").readText()
         assertTrue(accessibilityXml.contains("""android:canTakeScreenshot="false""""))
         assertFalse(accessibilityXml.contains("""android:canTakeScreenshot="true""""))
+        assertTrue(accessibilityXml.contains("""android:canPerformGestures="true""""))
+        assertFalse(accessibilityXml.contains("android:packageNames"))
+        assertFalse(accessibilityXml.contains("flagIncludeNotImportantViews"))
 
         val manifestXml = resolveAppFile("src/main/AndroidManifest.xml").readText()
         assertTrue(manifestXml.contains("""android:allowBackup="false""""))
+        assertTrue(manifestXml.contains("""android:dataExtractionRules="@xml/data_extraction_rules""""))
         assertTrue(manifestXml.contains("""android:name=".ui.PermissionsActivity""""))
         assertTrue(
             Regex("""<activity[^>]*android:name="\.ui\.SettingsActivity"[^>]*android:exported="false"""")
                 .containsMatchIn(manifestXml)
         )
+        assertTrue(manifestXml.contains("""com.google.android.apps.maps"""))
         assertTrue(manifestXml.contains("""android.speech.RecognitionService"""))
+        assertFalse(manifestXml.contains("com.android.settings"))
+        assertFalse(manifestXml.contains("com.android.deskclock"))
+        assertFalse(manifestXml.contains("com.miui.calculator"))
 
         val approvedOptional = listOf(
             "android.permission.RECORD_AUDIO",
-            "android.permission.ACCESS_COARSE_LOCATION",
-            "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.CAMERA",
             "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         )
         approvedOptional.forEach { perm ->
@@ -48,6 +53,9 @@ class ManifestAndAccessibilityConfigTest {
         }
 
         val forbiddenPermissions = listOf(
+            "ACCESS_COARSE_LOCATION",
+            "ACCESS_FINE_LOCATION",
+            "CAMERA",
             "SYSTEM_ALERT_WINDOW",
             "QUERY_ALL_PACKAGES",
             "WRITE_SETTINGS",
@@ -104,11 +112,20 @@ class ManifestAndAccessibilityConfigTest {
     }
 
     @Test
-    fun `main activity requests mic only from explicit button tap and never auto prompts on start task`() {
+    fun `main activity requests mic only from explicit button tap and never auto executes extra_task`() {
         val mainActivity = resolveAppFile("src/main/java/com/aledari/arabicscreenagent/ui/MainActivity.kt").readText()
         assertFalse(mainActivity.contains("requestNotificationPermissionIfNeeded"))
         assertTrue(mainActivity.contains("PermissionsActivity"))
         assertTrue(mainActivity.contains("btnVoiceCommand"))
+        val incomingHandler = mainActivity.substringAfter("handleIncomingTaskIntent(").substringBefore("\n    }")
+        assertFalse("handleIncomingTaskIntent must never auto-execute tasks", incomingHandler.contains("submitTaskText"))
+
+        val settingsActivity = resolveAppFile("src/main/java/com/aledari/arabicscreenagent/ui/SettingsActivity.kt").readText()
+        assertTrue(settingsActivity.contains("FLAG_SECURE"))
+
+        val settingsLayout = resolveAppFile("src/main/res/layout/activity_settings.xml").readText()
+        val apiKeyBlock = settingsLayout.substringAfter("""android:id="@+id/etApiKey"""").substringBefore("/>")
+        assertTrue(apiKeyBlock.contains("""android:importantForAutofill="no""""))
     }
 
     @Test

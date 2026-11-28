@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -35,6 +36,8 @@ import kotlin.coroutines.resume
 class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionExecutor {
 
     private var overlayController: AgentOverlayController? = null
+
+    @Volatile
     private var latestExtracted: ExtractedScreen? = null
     private val uiEvents = Channel<Unit>(Channel.CONFLATED)
 
@@ -80,12 +83,26 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
     }
 
     override suspend fun readCurrentScreen(): ScreenSnapshot? = withContext(Dispatchers.Main) {
-        val extracted = NodeTreeExtractor.extract(
-            service = this@AgentAccessibilityService,
-            overlayController = overlayController
-        ) ?: return@withContext null
-        latestExtracted = extracted
-        extracted.snapshot
+        var lastExtracted: ExtractedScreen? = null
+        for (attempt in 0 until TRANSITION_RETRY_ATTEMPTS) {
+            if (AgentRuntime.isStopRequested()) return@withContext null
+            val extracted = NodeTreeExtractor.extract(
+                service = this@AgentAccessibilityService,
+                overlayController = overlayController
+            )
+            if (extracted != null) {
+                lastExtracted = extracted
+                if (extracted.snapshot.nodes.isNotEmpty()) {
+                    latestExtracted = extracted
+                    return@withContext extracted.snapshot
+                }
+            }
+            if (attempt < TRANSITION_RETRY_ATTEMPTS - 1) {
+                delay(TRANSITION_RETRY_INTERVAL_MS)
+            }
+        }
+        latestExtracted = lastExtracted
+        lastExtracted?.snapshot
     }
 
     override suspend fun awaitUiChangeSignal(maxWaitMs: Long) {
@@ -103,13 +120,20 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
             // drain old queued signal
         }
 
+        if (AgentRuntime.isStopRequested()) {
+            return ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة قبل بدء التنفيذ.")
+        }
+
         return when (action) {
             is AgentAction.OpenApp -> launchAllowedApp(action.packageName)
             is AgentAction.TapNode -> tapTargetNode(action, snapshot)
             is AgentAction.TypeText -> typeIntoTargetNode(action, snapshot)
             is AgentAction.Scroll -> scrollScreen(action.direction, snapshot)
             is AgentAction.NavigateBack -> {
-                val ok = withContext(Dispatchers.Main) { performGlobalAction(GLOBAL_ACTION_BACK) }
+                val ok = withContext(Dispatchers.Main) {
+                    if (AgentRuntime.isStopRequested()) return@withContext false
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
                 if (ok) ExecutionOutcome.Success("رجوع") else ExecutionOutcome.Failure("تعذر تنفيذ أمر الرجوع.")
             }
             is AgentAction.AskUser -> ExecutionOutcome.NeedsUserIntervention(action.reason)
@@ -129,6 +153,9 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
                 "التطبيق المطلوب ($packageName) غير موجود على الجهاز أو يتطلب فتحه يدوياً."
             )
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (AgentRuntime.isStopRequested()) {
+            return@withContext ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة قبل فتح التطبيق.")
+        }
         runCatching {
             startActivity(launchIntent)
             ExecutionOutcome.Success("تم فتح التطبيق ($packageName)")
@@ -148,20 +175,36 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
                 "تغيّر العنصر المستهدف أو لم يعد مطابقاً لقراءة الشاشة قبل الضغط."
             )
 
-        val clickedByNode = withContext(Dispatchers.Main) {
+        val tapOutcome = withContext(Dispatchers.Main) {
+            if (AgentRuntime.isStopRequested()) {
+                return@withContext ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة قبل تنفيذ النقر.")
+            }
             var current: AccessibilityNodeInfo? = verified.handle
             var depth = 0
             while (current != null && depth < 5) {
-                if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    return@withContext true
+                if (current.isClickable) {
+                    if (containsPasswordOrSensitiveSubtree(current)) {
+                        return@withContext ExecutionOutcome.NeedsUserIntervention(
+                            "الحاوية القابلة للنقر تحتوي حقل كلمة مرور أو بيانات حساسة؛ يرجى التعامل معها يدوياً."
+                        )
+                    }
+                    if (AgentRuntime.isStopRequested()) {
+                        return@withContext ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة قبل النقر.")
+                    }
+                    if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return@withContext ExecutionOutcome.Success("تم النقر")
+                    }
                 }
                 current = current.parent
                 depth++
             }
-            false
+            null
         }
-        if (clickedByNode) return ExecutionOutcome.Success("تم النقر")
+        if (tapOutcome != null) return tapOutcome
 
+        if (AgentRuntime.isStopRequested()) {
+            return ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة قبل النقر بالإحداثيات.")
+        }
         val tapped = dispatchTapGesture(
             verified.liveBounds.centerX.toFloat(),
             verified.liveBounds.centerY.toFloat()
@@ -182,13 +225,76 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
                 "تغيّر حقل الإدخال أو اختفى عن القراءة المرتبطة قبل الكتابة."
             )
 
-        val node = verified.handle
+        val handle = verified.handle
+        if (handle.isEditable) {
+            return performSetTextAndVerify(
+                node = handle,
+                text = action.text,
+                submitSearch = action.submitSearch,
+                successMsg = "تمت كتابة النص والتحقق من ظهوره في الحقل"
+            )
+        }
+
+        // Click-then-Type fallback for search bars (clickable container that opens the real EditText)
+        val tapResult = tapTargetNode(
+            action = AgentAction.TapNode(
+                nodeId = action.nodeId,
+                expectedLabel = action.expectedLabel,
+                confidence = action.confidence,
+                reason = "فتح حقل البحث بالضغط أولاً"
+            ),
+            snapshot = snapshot
+        )
+        if (tapResult !is ExecutionOutcome.Success) {
+            return tapResult
+        }
+
+        // Wait ~500ms checking stopRequested for the search screen to open
+        val waitStart = System.currentTimeMillis()
+        while (System.currentTimeMillis() - waitStart < 500L) {
+            if (AgentRuntime.isStopRequested()) {
+                return ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة أثناء انتظار فتح حقل الإدخال.")
+            }
+            delay(50L)
+        }
+
+        val newTargetNode: AccessibilityNodeInfo? = withContext(Dispatchers.Main) {
+            if (AgentRuntime.isStopRequested()) return@withContext null
+            val root = rootInActiveWindow ?: return@withContext null
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable && focused.isVisibleToUser && !focused.isPassword) {
+                focused
+            } else {
+                findFirstEditableVisible(root)
+            }
+        }
+
+        if (newTargetNode == null) {
+            return ExecutionOutcome.Success("تم النقر على شريط البحث لفتحه، اختر حقل الإدخال في الخطوة التالية")
+        }
+
+        return performSetTextAndVerify(
+            node = newTargetNode,
+            text = action.text,
+            submitSearch = action.submitSearch,
+            successMsg = "تم فتح حقل البحث وكتابة النص والتحقق من ظهوره"
+        )
+    }
+
+    private suspend fun performSetTextAndVerify(
+        node: AccessibilityNodeInfo,
+        text: String,
+        submitSearch: Boolean,
+        successMsg: String
+    ): ExecutionOutcome {
         val setOk = withContext(Dispatchers.Main) {
+            if (AgentRuntime.isStopRequested()) return@withContext false
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
+            if (AgentRuntime.isStopRequested()) return@withContext false
             node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         }
         if (!setOk) {
@@ -205,7 +311,7 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
                     false
                 } else {
                     val observed = node.text?.toString().orEmpty()
-                    TextVerificationHelper.matchesTypedText(action.text, observed)
+                    TextVerificationHelper.matchesTypedText(text, observed)
                 }
             }
             if (matches) {
@@ -219,17 +325,31 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
 
         if (!textVerified) {
             return ExecutionOutcome.NeedsUserIntervention(
-                "تعذر التحقق من ظهور النص '${action.text}' داخل الحقل بعد كتابته؛ توقفتُ لطلب تدخلك."
+                "تعذر التحقق من ظهور النص '$text' داخل الحقل بعد كتابته؛ توقفتُ لطلب تدخلك."
             )
         }
 
-        if (action.submitSearch) {
+        if (submitSearch) {
             delay(150)
             withContext(Dispatchers.Main) {
-                node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                if (!AgentRuntime.isStopRequested()) {
+                    node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                }
             }
         }
-        return ExecutionOutcome.Success("تمت كتابة النص والتحقق من ظهوره في الحقل")
+        return ExecutionOutcome.Success(successMsg)
+    }
+
+    private fun findFirstEditableVisible(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (root.isEditable && root.isVisibleToUser && !root.isPassword) {
+            return root
+        }
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val found = findFirstEditableVisible(child)
+            if (found != null) return found
+        }
+        return null
     }
 
     private data class VerifiedHandle(
@@ -253,7 +373,7 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
         if (!handle.refresh() || !handle.isVisibleToUser) {
             return@withContext null
         }
-        if (requireEditable && !handle.isEditable) {
+        if (requireEditable && !handle.isEditable && !handle.isClickable) {
             return@withContext null
         }
         val livePkg = handle.packageName?.toString().orEmpty()
@@ -275,15 +395,6 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
         direction: ScrollDirection,
         snapshot: ScreenSnapshot
     ): ExecutionOutcome {
-        val current = latestExtracted
-        val scrollableHandle = if (current?.snapshot?.snapshotId == snapshot.snapshotId) {
-            snapshot.nodes
-                .firstOrNull { it.isScrollable }
-                ?.let { current.nodeHandles[it.nodeId] }
-        } else {
-            null
-        }
-
         val actionId = if (direction == ScrollDirection.DOWN) {
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         } else {
@@ -291,9 +402,21 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
         }
 
         val scrolledByNode = withContext(Dispatchers.Main) {
+            if (AgentRuntime.isStopRequested()) return@withContext false
+            val current = latestExtracted
+            val scrollableHandle = if (current?.snapshot?.snapshotId == snapshot.snapshotId) {
+                snapshot.nodes
+                    .firstOrNull { it.isScrollable }
+                    ?.let { current.nodeHandles[it.nodeId] }
+            } else {
+                null
+            }
             scrollableHandle != null && scrollableHandle.refresh() && scrollableHandle.performAction(actionId)
         }
         if (scrolledByNode) return ExecutionOutcome.Success("تم التمرير")
+        if (AgentRuntime.isStopRequested()) {
+            return ExecutionOutcome.NeedsUserIntervention("تم إيقاف المهمة قبل التمرير.")
+        }
 
         val metrics = resources.displayMetrics
         val x = metrics.widthPixels * 0.5f
@@ -311,6 +434,7 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
         dispatchStroke(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, durationMs = 260L)
 
     private suspend fun dispatchStroke(path: Path, durationMs: Long): Boolean = withContext(Dispatchers.Main) {
+        if (AgentRuntime.isStopRequested()) return@withContext false
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
             .build()
@@ -333,8 +457,30 @@ class AgentAccessibilityService : AccessibilityService(), ScreenReader, ActionEx
         } ?: false
     }
 
+    private fun containsPasswordOrSensitiveSubtree(root: AccessibilityNodeInfo): Boolean {
+        var foundSensitive = false
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (foundSensitive || node == null || depth > 3 || visited >= 24) return
+            visited++
+            val isSensitiveFlag = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
+            if (node.isPassword || isSensitiveFlag) {
+                foundSensitive = true
+                return
+            }
+            for (i in 0 until node.childCount) {
+                if (foundSensitive || visited >= 24) break
+                walk(node.getChild(i), depth + 1)
+            }
+        }
+        walk(root, 0)
+        return foundSensitive
+    }
+
     companion object {
         private const val TEXT_VERIFY_ATTEMPTS = 6
         private const val TEXT_VERIFY_POLL_MS = 200L
+        private const val TRANSITION_RETRY_ATTEMPTS = 5
+        private const val TRANSITION_RETRY_INTERVAL_MS = 350L
     }
 }

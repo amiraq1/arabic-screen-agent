@@ -10,6 +10,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -41,7 +43,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var layoutProviderPill: LinearLayout
+    private lateinit var layoutProviderPill: View
+    private lateinit var layoutProviderPillBg: LinearLayout
     private lateinit var ivHeaderProviderDot: ImageView
     private lateinit var tvHeaderProviderName: TextView
 
@@ -112,6 +115,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         layoutProviderPill = findViewById(R.id.layoutProviderPill)
+        layoutProviderPillBg = (layoutProviderPill as android.view.ViewGroup).getChildAt(0) as LinearLayout
         ivHeaderProviderDot = findViewById(R.id.ivHeaderProviderDot)
         tvHeaderProviderName = findViewById(R.id.tvHeaderProviderName)
 
@@ -227,6 +231,14 @@ class MainActivity : AppCompatActivity() {
                 refreshTaskSupportNotice()
             }
         })
+        etTaskPrompt.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                submitTaskText(etTaskPrompt.text?.toString().orEmpty())
+                true
+            } else {
+                false
+            }
+        }
 
         refreshVoiceButtonVisibility()
         observeRuntime()
@@ -240,10 +252,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingTaskIntent(intent: Intent?) {
-        val extraTask = intent?.getStringExtra("extra_task")
-        if (!extraTask.isNullOrBlank()) {
-            etTaskPrompt.setText(extraTask)
-            submitTaskText(extraTask)
+        val prefill = MainUiPolicy.extractPrefillFromIncomingTask(intent?.getStringExtra("extra_task"))
+        if (prefill != null) {
+            etTaskPrompt.setText(prefill)
+            etTaskPrompt.setSelection(prefill.length)
+            refreshTaskSupportNotice()
         }
     }
 
@@ -310,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         when (header.tone) {
             HeaderBadgeTone.NEUTRAL_LOCAL -> {
                 ViewCompat.setBackgroundTintList(
-                    layoutProviderPill,
+                    layoutProviderPillBg,
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.status_neutral_container))
                 )
                 tvHeaderProviderName.setTextColor(
@@ -323,7 +336,7 @@ class MainActivity : AppCompatActivity() {
             }
             HeaderBadgeTone.AMBER_ATTENTION -> {
                 ViewCompat.setBackgroundTintList(
-                    layoutProviderPill,
+                    layoutProviderPillBg,
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.status_warning_container))
                 )
                 tvHeaderProviderName.setTextColor(
@@ -481,7 +494,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHyperOsHelpSheet() {
         val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.sheet_hyperos_help, null)
+        val root = findViewById<ViewGroup>(android.R.id.content)
+        val view = LayoutInflater.from(this).inflate(R.layout.sheet_hyperos_help, root, false)
         view.findViewById<MaterialButton>(R.id.btnSheetOpenAccessibility).setOnClickListener {
             dialog.dismiss()
             UiHelpers.openAccessibilitySettings(this)
@@ -496,13 +510,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAllowedAppsSheet() {
         val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.sheet_allowed_apps, null)
+        val root = findViewById<ViewGroup>(android.R.id.content)
+        val view = LayoutInflater.from(this).inflate(R.layout.sheet_allowed_apps, root, false)
         val header = MainUiPolicy.resolveProviderHeader(currentProviderConfig)
         view.findViewById<TextView>(R.id.tvSheetAllowedAppsSummary).text = buildString {
-            appendLine("• نطاق العمل: التطبيقات المثبتة للمستخدم وتطبيق إعدادات أندرويد.")
-            appendLine("• حماية الشاشة الخاصة: تطبيقنا (${packageName}) لا تُرسل شاشته لأي مزوّد خارجي مطلقاً.")
-            appendLine("• حماية الإجراءات الحساسة: يتوقف المساعد ويطلب موافقتك الصريحة قبل إرسال رسالة، أو دفع مالي، أو حذف بيانات، أو تعديل إعداد حساس.")
-            appendLine("• إيقاف تلقائي فوري: عند ظهور حقول كلمات المرور، أو رموز التحقق (OTP)، أو طلبات النظام المحمية.")
+            appendLine("• نطاق التشغيل: وضع حر لجميع التطبيقات بناءً على طلبك مع استمرار حظر حقول كلمات المرور والبيانات الحساسة.")
+            appendLine("• حماية الشاشة الخاصة: تطبيقنا ($packageName) لا تُرسل شاشته لأي مزوّد خارجي مطلقاً.")
+            appendLine("• حماية الإجراءات الحساسة: يتوقف المساعد فوراً عند حقول كلمات المرور، ورموز التحقق (OTP)، وأزرار الاتصال أو الدفع أو الحذف.")
+            appendLine("• إيقاف فوري + جلسة مؤقتة: موافقة الإرسال الخارجي تُحفظ للجلسة الحالية فقط وتُصفَّر عند إعادة التشغيل.")
             append("• المزوّد الحالي: ${header.badgeText} — وتصوير الشاشة معطّل (TEXT-ONLY).")
         }
         view.findViewById<MaterialButton>(R.id.btnSheetAllowedClose).setOnClickListener {
@@ -514,8 +529,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showExecutionLogsSheet() {
         val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.sheet_execution_logs, null)
-        view.findViewById<TextView>(R.id.tvSheetLogCount).text = "${latestLogs.size} سطور"
+        val root = findViewById<ViewGroup>(android.R.id.content)
+        val view = LayoutInflater.from(this).inflate(R.layout.sheet_execution_logs, root, false)
+        view.findViewById<TextView>(R.id.tvSheetLogCount).text =
+            resources.getQuantityString(R.plurals.log_lines_count, latestLogs.size, latestLogs.size)
         view.findViewById<TextView>(R.id.tvSheetLogBody).text = if (latestLogs.isEmpty()) {
             "لا توجد خطوات منفذة بعد."
         } else {
@@ -583,6 +600,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startVoiceListening() {
         btnVoiceCommand.isSelected = true
+        ViewCompat.setStateDescription(btnVoiceCommand, "جاري الاستماع")
         ImageViewCompat.setImageTintList(
             btnVoiceCommand,
             ColorStateList.valueOf(ContextCompat.getColor(this, R.color.stop_button_bg))
@@ -610,6 +628,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetVoiceMicTint() {
         btnVoiceCommand.isSelected = false
+        ViewCompat.setStateDescription(btnVoiceCommand, null)
         ImageViewCompat.setImageTintList(
             btnVoiceCommand,
             ColorStateList.valueOf(ContextCompat.getColor(this, R.color.md_theme_onSurfaceVariant))

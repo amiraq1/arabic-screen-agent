@@ -11,7 +11,9 @@ import com.aledari.arabicscreenagent.core.safety.SafetyGuard
 import com.aledari.arabicscreenagent.core.safety.SafetyPolicy
 import com.aledari.arabicscreenagent.service.AgentForegroundService
 import com.aledari.arabicscreenagent.storage.SecureProviderStore
+import com.aledari.arabicscreenagent.storage.SessionConsentStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -26,12 +28,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  * voice execution triggers, live consent revocation, and the core execution loop.
  */
 object AgentRuntime {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private data class RunSession(
+        val job: Job,
+        val engine: AgentLoopEngine,
+        val usesExternalAi: Boolean
+    )
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateLock = Any()
+
+    @Volatile
     private var serviceRef: AgentAccessibilityService? = null
-    private var activeJob: Job? = null
-    private var activeEngine: AgentLoopEngine? = null
-    private var activeRunUsesExternalAi: Boolean = false
+
+    @Volatile
+    private var activeSession: RunSession? = null
 
     private val externalConsentActive = AtomicBoolean(false)
 
@@ -44,6 +54,8 @@ object AgentRuntime {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
+    fun isStopRequested(): Boolean = activeSession?.engine?.isStopRequested() == true
+
     fun attachService(service: AgentAccessibilityService) {
         serviceRef = service
         _serviceConnected.value = true
@@ -51,72 +63,95 @@ object AgentRuntime {
     }
 
     fun detachService(service: AgentAccessibilityService) {
-        if (serviceRef === service) {
-            val wasRunning = activeJob?.isActive == true
-            if (wasRunning) {
-                activeEngine?.requestStop()
-                activeJob?.cancel()
-                activeJob = null
-                activeRunUsesExternalAi = false
-                val lostPermState = AgentState.WaitingForUser(
-                    reasonArabic = "فُقدت صلاحية خدمة إمكانية الوصول",
-                    detailArabic = "تم فصل خدمة إمكانية الوصول أثناء التنفيذ؛ أُوقفت المهمة فوراً لحمايتك."
-                )
-                _agentState.value = lostPermState
-                appendLog("توقفت المهمة فوراً بسبب فقدان صلاحية خدمة إمكانية الوصول.")
+        val sessionToStop: RunSession?
+        synchronized(stateLock) {
+            if (serviceRef !== service) return
+            val active = activeSession
+            if (active != null && active.job.isActive) {
+                sessionToStop = active
+                activeSession = null
+            } else {
+                sessionToStop = null
             }
             serviceRef = null
             _serviceConnected.value = false
-            appendLog("تم فصل خدمة إمكانية الوصول.")
         }
+
+        if (sessionToStop != null) {
+            sessionToStop.engine.requestStop()
+            sessionToStop.job.cancel()
+            val lostPermState = AgentState.WaitingForUser(
+                reasonArabic = "فُقدت صلاحية خدمة إمكانية الوصول",
+                detailArabic = "تم فصل خدمة إمكانية الوصول أثناء التنفيذ؛ أُوقفت المهمة فوراً لحمايتك."
+            )
+            _agentState.value = lostPermState
+            appendLog("توقفت المهمة فوراً بسبب فقدان صلاحية خدمة إمكانية الوصول.")
+        }
+        appendLog("تم فصل خدمة إمكانية الوصول.")
     }
 
     fun syncConsentFromSettings(context: Context) {
         val loaded = SecureProviderStore(context.applicationContext).load()
         val approved = loaded.kind != ProviderKind.LOCAL_DRY_RUN && loaded.externalScreenSharingApproved
+        SessionConsentStore.setApproved(approved)
         externalConsentActive.set(approved)
         serviceRef?.setExternalMode(approved)
-        if (!approved && activeJob?.isActive == true && activeRunUsesExternalAi) {
-            activeEngine?.revokeExternalConsentAndStop()
-            activeJob?.cancel()
-            activeJob = null
-            activeRunUsesExternalAi = false
-            val revokedState = AgentState.WaitingForUser(
-                reasonArabic = "تم إلغاء موافقة الإرسال الخارجي",
-                detailArabic = "أُوقف الإرسال الخارجي والمهمة فوراً؛ يمكنك المتابعة بالوضع المحلي."
-            )
-            _agentState.value = revokedState
-            serviceRef?.renderOverlayState(revokedState)
-            appendLog("تم إلغاء موافقة الإرسال الخارجي وأُوقف الإرسال فوراً.")
+
+        if (!approved) {
+            val sessionToStop = synchronized(stateLock) {
+                val active = activeSession
+                if (active != null && active.job.isActive && active.usesExternalAi) {
+                    activeSession = null
+                    active
+                } else {
+                    null
+                }
+            }
+            if (sessionToStop != null) {
+                sessionToStop.engine.revokeExternalConsentAndStop()
+                sessionToStop.job.cancel()
+                val revokedState = AgentState.WaitingForUser(
+                    reasonArabic = "تم إلغاء موافقة الإرسال الخارجي",
+                    detailArabic = "أُوقف الإرسال الخارجي والمهمة فوراً؛ يمكنك المتابعة بالوضع المحلي."
+                )
+                _agentState.value = revokedState
+                serviceRef?.renderOverlayState(revokedState)
+                appendLog("تم إلغاء موافقة الإرسال الخارجي وأُوقف الإرسال فوراً.")
+            }
         }
     }
 
     fun revokeExternalConsent(context: Context) {
         val appContext = context.applicationContext
+        SessionConsentStore.revoke()
         externalConsentActive.set(false)
         val store = SecureProviderStore(appContext)
         val current = store.load()
-        if (current.externalScreenSharingApproved) {
-            store.save(current.copy(externalScreenSharingApproved = false))
-        }
+        store.save(current.copy(externalScreenSharingApproved = false))
         serviceRef?.setExternalMode(false)
 
-        if (activeJob?.isActive == true && activeRunUsesExternalAi) {
-            activeEngine?.revokeExternalConsentAndStop()
-            activeJob?.cancel()
-            activeJob = null
-            activeRunUsesExternalAi = false
+        val sessionToStop = synchronized(stateLock) {
+            val active = activeSession
+            if (active != null && active.job.isActive && active.usesExternalAi) {
+                activeSession = null
+                active
+            } else {
+                null
+            }
+        }
+        if (sessionToStop != null) {
+            sessionToStop.engine.revokeExternalConsentAndStop()
+            sessionToStop.job.cancel()
             val revokedState = AgentState.WaitingForUser(
                 reasonArabic = "تم إلغاء موافقة الإرسال الخارجي",
                 detailArabic = "أُوقف الإرسال الخارجي والمهمة فوراً بناءً على طلبك؛ يمكنك إعادة التفعيل من الإعدادات أو استخدام الوضع المحلي."
             )
             _agentState.value = revokedState
             serviceRef?.renderOverlayState(revokedState)
+            appendLog("تم إلغاء موافقة الإرسال الخارجي وإيقاف المهمة فوراً.")
         } else {
             appendLog("تم إلغاء موافقة الإرسال الخارجي؛ الإرسال الخارجي متوقف الآن.")
-            return
         }
-        appendLog("تم إلغاء موافقة الإرسال الخارجي وإيقاف المهمة فوراً.")
     }
 
     fun reportVoiceRecognitionSuccess(transcript: String) {
@@ -125,7 +160,7 @@ object AgentRuntime {
 
     fun reportVoiceFailure(reasonArabic: String) {
         appendLog("تعذر الأمر الصوتي: $reasonArabic")
-        if (activeJob?.isActive != true) {
+        if (!isTaskRunning()) {
             _agentState.value = AgentState.WaitingForUser(
                 reasonArabic = "تعذر تنفيذ الأمر الصوتي",
                 detailArabic = reasonArabic
@@ -135,13 +170,16 @@ object AgentRuntime {
 
     fun reportUnsupportedLocalTask(explanationArabic: String) {
         appendLog(explanationArabic)
-        if (activeJob?.isActive != true) {
+        if (!isTaskRunning()) {
             _agentState.value = AgentState.WaitingForUser(
                 reasonArabic = "المهمة غير مدعومة بالتنفيذ المحلي",
                 detailArabic = explanationArabic
             )
         }
     }
+
+    private fun isTaskRunning(): Boolean =
+        synchronized(stateLock) { activeSession?.job?.isActive == true }
 
     fun startTask(context: Context, taskArabic: String) {
         val service = serviceRef
@@ -153,28 +191,22 @@ object AgentRuntime {
             return
         }
 
-        if (activeJob?.isActive == true) {
-            appendLog("توجد مهمة قيد التشغيل بالفعل.")
-            return
-        }
-
         val appContext = context.applicationContext
         val loaded = SecureProviderStore(appContext).load()
         val config = loaded.copy(ownPackage = appContext.packageName)
         val externalSelected = config.kind != ProviderKind.LOCAL_DRY_RUN
         val externalApproved = externalSelected && config.externalScreenSharingApproved
+        SessionConsentStore.setApproved(externalApproved)
         externalConsentActive.set(externalApproved)
         service.setExternalMode(externalApproved)
-        activeRunUsesExternalAi = externalApproved
 
-        val resolvedTarget = resolveTargetPackageForTask(taskArabic)
         val policy = SafetyPolicy(
             ownPackage = appContext.packageName,
-            targetAppPackage = resolvedTarget,
+            targetAppPackage = "",
             externalProviderSelected = externalSelected,
             allowExternalAi = externalApproved,
-            allowUnverifiedWindowWithExplicitPreview = externalApproved,
-            allowAnyInstalledApp = true
+            allowUnverifiedWindowWithExplicitPreview = true,
+            blockedPackages = emptySet()
         )
         val engine = AgentLoopEngine(
             screenReader = service,
@@ -185,39 +217,67 @@ object AgentRuntime {
             hasRequiredPermission = { serviceRef != null && _serviceConnected.value },
             isExternalConsentActive = { externalConsentActive.get() }
         )
-        activeEngine = engine
-        _logs.value = emptyList()
 
-        runCatching { AgentForegroundService.start(appContext) }
-
-        activeJob = scope.launch {
-            try {
-                engine.run(
-                    taskArabic = taskArabic,
-                    onStateChanged = { newState ->
-                        _agentState.value = newState
-                        service.renderOverlayState(newState)
-                    },
-                    onLog = { entry -> appendLog(entry) }
-                )
-            } finally {
-                activeRunUsesExternalAi = false
-                runCatching { AgentForegroundService.stop(appContext) }
+        lateinit var session: RunSession
+        val started = synchronized(stateLock) {
+            if (activeSession?.job?.isActive == true) {
+                false
+            } else {
+                _logs.value = emptyList()
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        engine.run(
+                            taskArabic = taskArabic,
+                            onStateChanged = { newState ->
+                                _agentState.value = newState
+                                service.renderOverlayState(newState)
+                            },
+                            onLog = { entry -> appendLog(entry) }
+                        )
+                    } finally {
+                        val shouldStopFgs = synchronized(stateLock) {
+                            if (activeSession === session) {
+                                activeSession = null
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldStopFgs) {
+                            runCatching { AgentForegroundService.stop(appContext) }
+                        }
+                    }
+                }
+                session = RunSession(job = job, engine = engine, usesExternalAi = externalApproved)
+                activeSession = session
+                true
             }
         }
+
+        if (!started) {
+            appendLog("توجد مهمة قيد التشغيل بالفعل.")
+            return
+        }
+
+        runCatching { AgentForegroundService.start(appContext) }
+        session.job.start()
     }
 
     fun resetToIdleIfNotRunning() {
-        if (activeJob?.isActive != true) {
+        val isRunning = synchronized(stateLock) { activeSession?.job?.isActive == true }
+        if (!isRunning) {
             _agentState.value = AgentState.Idle
         }
     }
 
     fun requestStop() {
-        activeEngine?.requestStop()
-        activeJob?.cancel()
-        activeJob = null
-        activeRunUsesExternalAi = false
+        val sessionToStop = synchronized(stateLock) {
+            val active = activeSession
+            activeSession = null
+            active
+        }
+        sessionToStop?.engine?.requestStop()
+        sessionToStop?.job?.cancel()
         _agentState.value = AgentState.StoppedByUser
         serviceRef?.renderOverlayState(AgentState.StoppedByUser)
         appendLog("تم تفعيل الإيقاف الفوري.")
@@ -227,16 +287,5 @@ object AgentRuntime {
         val safeLine = OutboundTextRedactor.sanitize(line, 240)
         val current = _logs.value
         _logs.value = (current + safeLine).takeLast(80)
-    }
-
-    private fun resolveTargetPackageForTask(taskArabic: String): String {
-        val lower = taskArabic.lowercase()
-        return when {
-            lower.contains("ساعة") || lower.contains("منبه") || lower.contains("clock") -> "com.android.deskclock"
-            lower.contains("حاسبة") || lower.contains("calculator") -> "com.miui.calculator"
-            lower.contains("إعدادات") || lower.contains("اعدادات") || lower.contains("settings") || lower.contains("ضبط") -> "com.android.settings"
-            lower.contains("خرائط") || lower.contains("maps") || lower.contains("صيدلية") || lower.contains("وقود") -> SafetyPolicy.MAPS_PACKAGE
-            else -> ""
-        }
     }
 }

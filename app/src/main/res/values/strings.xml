@@ -17,7 +17,7 @@
     <string name="task_helper_example">مثال: افتح خرائط Google وابحث عن أقرب صيدلية</string>
     <string name="hyperos_safety_note">ضمان الأمان والخصوصية: القراءة نصية فقط بدون تصوير للشاشة، مع حظر كلمات المرور، الحقول الحساسة، النوافذ المتداخلة، وشاشة تطبيقنا نفسه. لأن أندرويد لا يتيح التحقق من FLAG_SECURE لنوافذ التطبيقات الأخرى بدون تصوير، تُعامل حالتها كغير معروفة ولا تُعرض كآمنة؛ الوضع المحلي افتراضي ولا يرسل بيانات، والوضع الخارجي يعمل بموافقتك الصريحة مع إمكانية إلغائها في أي وقت. على HyperOS عند الحاجة: فعّل «السماح بالإعدادات المقيدة» من قائمة (⋮) في معلومات التطبيق.</string>
     <string name="settings_billing_notice">الوضع المحلي هو الافتراضي ولا يحتاج مفتاح &#x2066;API&#x2069; أو إنترنت. استخدام &#x2066;OpenRouter&#x2069; أو مزوّد متوافق مع &#x2066;OpenAI&#x2069; اختيارياً يرسل أمرك ونصوص شاشة خرائط &#x2066;Google&#x2069; وتترتب عليه تكلفة حسب مزودك، واشتراكات التطبيقات العادية لا تتضمن رصيد &#x2066;API&#x2069;.</string>
-    <string name="settings_privacy_summary">تحذير مهم: بما أن أندرويد لا يتيح التأكد من &#x2066;FLAG_SECURE&#x2069; لنوافذ التطبيقات الأخرى دون تصوير شاشة، لا تُعد الشاشة آمنة تلقائياً. عند تفعيل الخيار أدناه، قد تُرسل مهمتك ونصوص الشاشة مباشرةً دون طلب مراجعة النص قبل كل خطوة. تنقية النصوص وموافقتك لا تضمنان خلو البيانات من معلومات خاصة. يمكنك إلغاء الموافقة في أي وقت من الإعدادات أو الشاشة الرئيسية أو النافذة العائمة.</string>
+    <string name="settings_privacy_summary">ملاحظة الخصوصية: عند تفعيل الموافقة، تُرسل مهمتك ونصوص الواجهة النشطة مباشرة إلى المزود المختار دون معاينة كل خطوة. تبقى الموافقة مفعلة حتى تلغيها من الإعدادات أو الشاشة الرئيسية أو النافذة العائمة، وتظل حقول كلمات المرور (isPassword) محجوبة دائماً.</string>
     <string name="settings_provider_local_title">الوضع المحلي التجريبي (الافتراضي)</string>
     <string name="settings_provider_local_desc">بدون إنترنت أو &#x2066;API&#x2069; • يدعم حالياً البحث عن «أقرب صيدلية» في خرائط &#x2066;Google&#x2069; فقط.</string>
     <string name="settings_provider_openrouter_title">&#x2066;OpenRouter&#x2069; (اختياري)</string>
@@ -38,7 +38,26 @@
     <string name="settings_test_connection_button">اختبار الاتصال</string>
     <string name="settings_test_connection_running">جاري اختبار الاتصال…</string>
     <string name="settings_test_connection_disclosure">ملاحظة: «اختبار الاتصال» يرسل طلباً تجريبياً قصيراً وثابتاً إلى المزوّد المحدد بمهلة ١٥ ثانية (دون إرسال نص الشاشة أو المهمة أو السجل) وقد يستهلك رصيد &#x2066;API&#x2069;. نجاح الاختبار لا يفعّل مشاركة الشاشة أو تنفيذ المهام الخارجية.</string>
-    <string name="settings_consent_checkbox">تفعيل الإرسال الخارجي الاختياري (أفهم أن أمري ونصوص خرائط &#x2066;Google&#x2069; قد تُرسل للمزود بدون مراجعة قبل كل خطوة، مع تعذّر التحقق من &#x2066;FLAG_SECURE&#x2069; وعدم ضمان خلوها من معلومات خاصة، ويمكنني الإلغاء في أي وقت).</string>
+    <string name="settings_consent_checkbox">تفعيل الإرسال الخارجي المباشر للمزوّد (أفهم أن أمري ونصوص الشاشة قد تُرسل للمزوّد دون معاينة كل خطوة، مع الإبقاء على زر الإيقاف الفوري وحجب حقول كلمات المرور).</string>
     <string name="voice_privacy_note">يبدأ الاستماع عند الضغط على الميكروفون فقط ولا تُحفظ التسجيلات الصوتية؛ قد ترسل خدمة التعرف بالهاتف الصوت خارج الجهاز.</string>
     <string name="settings_accessibility_steps">١) افتح «إعدادات الوصول» ← التطبيقات المحمّلة ← فعّل «مساعد الشاشة الشخصي».\n٢) إذا ظهر «إعداد مقيد» على HyperOS: افتح «معلومات التطبيق» ← قائمة (⋮) ← «السماح بالإعدادات المقيدة».\n٣) يمكنك إطفاء الخدمة فور انتهاء التجربة.</string>
+
+    <string name="overlay_title">مساعد الشاشة الشخصي</string>
+    <string name="overlay_stop_button">إيقاف فوري (STOP)</string>
+    <string name="overlay_revoke_button">إلغاء الموافقة وإيقاف الإرسال</string>
+    <string name="overlay_dismiss_button">إخفاء</string>
+    <string name="overlay_status_running">الخطوة %1$d/%2$d: %3$s</string>
+    <string name="overlay_status_waiting">%1$s\n%2$s</string>
+    <string name="overlay_status_completed">تمت المهمة: %1$s</string>
+    <string name="overlay_status_stopped">تم إيقاف المساعد فوراً.</string>
+    <string name="overlay_status_failed">توقف بسبب خطأ: %1$s</string>
+
+    <plurals name="log_lines_count">
+        <item quantity="zero">لا توجد سطور</item>
+        <item quantity="one">سطر واحد</item>
+        <item quantity="two">سطران</item>
+        <item quantity="few">%d سطور</item>
+        <item quantity="many">%d سطراً</item>
+        <item quantity="other">%d سطر</item>
+    </plurals>
 </resources>

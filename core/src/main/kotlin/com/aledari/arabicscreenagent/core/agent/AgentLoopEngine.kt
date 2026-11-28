@@ -46,19 +46,21 @@ data class WaitConfig(
     val interactionTimeoutMs: Long = 3_500L,
     val searchSubmitTimeoutMs: Long = 4_500L,
     val pollIntervalMs: Long = 200L,
-    val maxStaleReReadsPerStep: Int = 1
+    val maxStaleReReadsPerStep: Int = 1,
+    val transitionRetryAttempts: Int = 5,
+    val transitionRetryIntervalMs: Long = 350L
 )
 
 private sealed class WaitResult {
     data class Changed(val snapshot: ScreenSnapshot) : WaitResult()
     data object Interrupted : WaitResult()
-    data object TimedOut : WaitResult()
-    data class Unreadable(val reason: String) : WaitResult()
+    data class TimedOut(val lastSnapshot: ScreenSnapshot? = null) : WaitResult()
+    data class Unreadable(val reason: String, val lastSnapshot: ScreenSnapshot? = null) : WaitResult()
 }
 
 /**
  * Coordinates the Observe -> Guard -> Plan -> Revalidate -> Act -> WaitForChange loop
- * with immediate kill-switch interruption, live permission checks, and instant consent revocation.
+ * with immediate kill-switch interruption, live permission checks, and direct execution.
  */
 class AgentLoopEngine(
     private val screenReader: ScreenReader,
@@ -73,6 +75,7 @@ class AgentLoopEngine(
 ) {
     private val stopRequested = AtomicBoolean(false)
     private val consentRevoked = AtomicBoolean(false)
+    private val hasStarted = AtomicBoolean(false)
 
     @Volatile
     private var stopSignal: CompletableDeferred<Unit> = CompletableDeferred()
@@ -95,9 +98,12 @@ class AgentLoopEngine(
         onStateChanged: (AgentState) -> Unit,
         onLog: (String) -> Unit
     ): AgentState {
-        stopRequested.set(false)
-        consentRevoked.set(false)
-        stopSignal = CompletableDeferred()
+        if (!hasStarted.compareAndSet(false, true)) {
+            val failed = AgentState.Failed("محرك التنفيذ مخصص لتشغيل مهمة واحدة فقط؛ أنشئ مثيلاً جديداً.")
+            onStateChanged(failed)
+            return failed
+        }
+        stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
 
         val trimmedTask = taskArabic.trim()
         if (trimmedTask.isBlank()) {
@@ -117,7 +123,7 @@ class AgentLoopEngine(
             stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
 
             onStateChanged(AgentState.Running(step, policy.maxSteps, "جاري قراءة الشاشة..."))
-            val snapshot = screenReader.readCurrentScreen()
+            val snapshot = readScreenWithTransitionRetry()
             stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
 
             if (snapshot == null) {
@@ -129,26 +135,30 @@ class AgentLoopEngine(
                 )
             }
 
+            val targetPkgOnStep1 = if (step == 1 && snapshot.activePackage == policy.ownPackage) {
+                resolveTargetPackageForTask(trimmedTask, policy.targetAppPackage)
+            } else {
+                ""
+            }
             val isLocalSelfLaunchFromOwnApp = step == 1 &&
                 policy.allowExternalAi &&
-                policy.allowUnverifiedWindowWithExplicitPreview &&
-                snapshot.activePackage == policy.ownPackage
+                snapshot.activePackage == policy.ownPackage &&
+                targetPkgOnStep1.isNotBlank()
 
             val stepSafetyGuard = if (isLocalSelfLaunchFromOwnApp) {
                 SafetyGuard(
                     policy.copy(
                         externalProviderSelected = false,
                         allowExternalAi = false,
-                        allowUnverifiedWindowWithExplicitPreview = false
+                        allowUnverifiedWindowWithExplicitPreview = true
                     )
                 )
             } else {
                 safetyGuard
             }
 
-            // Never send our own app screen externally: on step 1 launch requested app locally first.
+            // If target app is explicitly inferred from task on step 1, open it locally first; otherwise proceed directly.
             val proposedAction: AgentAction = if (isLocalSelfLaunchFromOwnApp) {
-                val targetPkg = resolveTargetPackageForTask(trimmedTask, policy.targetAppPackage)
                 when (val ownGuard = stepSafetyGuard.inspectScreenBeforeAi(snapshot)) {
                     is GuardDecision.StopAndAskUser -> {
                         return finishWaiting(
@@ -160,8 +170,8 @@ class AgentLoopEngine(
                         )
                     }
                     GuardDecision.Allow -> AgentAction.OpenApp(
-                        packageName = targetPkg,
-                        reason = "فتح التطبيق المطلوب محلياً دون مشاركة شاشة المساعد"
+                        packageName = targetPkgOnStep1,
+                        reason = "فتح التطبيق المطلوب محلياً"
                     )
                 }
             } else {
@@ -178,47 +188,78 @@ class AgentLoopEngine(
                     GuardDecision.Allow -> Unit
                 }
 
-                val sanitized = safetyGuard.sanitizeForExternalAi(snapshot)
-                val promptText = ScreenSerializer.formatForPrompt(sanitized)
-                val request = safetyGuard.sanitizePromptRequest(
-                    AgentPromptRequest(
-                        taskArabic = trimmedTask,
-                        stepNumber = step,
-                        maxSteps = policy.maxSteps,
-                        sanitizedScreenText = promptText,
-                        activePackage = sanitized.activePackage,
-                        windowSecurityState = sanitized.windowSecurityState,
-                        previousStepsSummary = history.map { "${it.stepNumber}. ${it.actionSummary}" },
-                        snapshotSignature = snapshot.signature()
-                    )
-                )
+                var resolvedAction: AgentAction? = null
+                var modelFormatRetries = 0
+                val maxModelFormatRetries = 2
 
-                stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
-                onStateChanged(AgentState.Running(step, policy.maxSteps, "تحليل الخطوة التالية..."))
-                val aiResult = decideWithStopSupport(request)
-                stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
-                if (aiResult == null) {
-                    return finishStopped(onStateChanged, onLog)
-                }
-
-                when (aiResult) {
-                    is AiDecisionResult.Blocked -> {
-                        return finishWaiting(
-                            reason = "مطلوب موافقة أو إعداد مزود الذكاء الاصطناعي",
-                            detail = aiResult.reasonArabic,
-                            onStateChanged = onStateChanged,
-                            onLog = onLog
+                while (resolvedAction == null) {
+                    val sanitized = safetyGuard.sanitizeForExternalAi(snapshot)
+                    val promptText = ScreenSerializer.formatForPrompt(sanitized)
+                    val request = safetyGuard.sanitizePromptRequest(
+                        AgentPromptRequest(
+                            taskArabic = trimmedTask,
+                            stepNumber = step,
+                            maxSteps = policy.maxSteps,
+                            sanitizedScreenText = promptText,
+                            activePackage = sanitized.activePackage,
+                            windowSecurityState = sanitized.windowSecurityState,
+                            previousStepsSummary = history.map { "${it.stepNumber}. ${it.actionSummary}" },
+                            snapshotSignature = snapshot.signature()
                         )
+                    )
+
+                    stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
+                    onStateChanged(AgentState.Running(step, policy.maxSteps, "تحليل الخطوة التالية..."))
+                    val aiResult = decideWithStopSupport(request)
+                    stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
+                    if (aiResult == null) {
+                        return finishStopped(onStateChanged, onLog)
                     }
-                    is AiDecisionResult.Error -> {
-                        val safeErr = safetyGuard.sanitizeLogText(aiResult.reasonArabic)
-                        val failed = AgentState.Failed(safeErr)
-                        onLog(safeErr)
-                        onStateChanged(failed)
-                        return failed
+
+                    val candidate = when (aiResult) {
+                        is AiDecisionResult.Blocked -> {
+                            return finishWaiting(
+                                reason = "مطلوب موافقة أو إعداد مزود الذكاء الاصطناعي",
+                                detail = aiResult.reasonArabic,
+                                onStateChanged = onStateChanged,
+                                onLog = onLog
+                            )
+                        }
+                        is AiDecisionResult.Error -> {
+                            val safeErr = safetyGuard.sanitizeLogText(aiResult.reasonArabic)
+                            val failed = AgentState.Failed(safeErr)
+                            onLog(safeErr)
+                            onStateChanged(failed)
+                            return failed
+                        }
+                        is AiDecisionResult.Action -> aiResult.action
                     }
-                    is AiDecisionResult.Action -> aiResult.action
+
+                    val enriched = if (candidate is AgentAction.TypeText && candidate.expectedLabel.isBlank()) {
+                        val node = snapshot.findNode(candidate.nodeId)
+                        if (node != null) candidate.copy(expectedLabel = node.bestLabel()) else candidate
+                    } else {
+                        candidate
+                    }
+
+                    if (enriched is AgentAction.AskUser && modelFormatRetries < maxModelFormatRetries) {
+                        modelFormatRetries++
+                        val correctionMsg = "تنبيه تصحيح للنموذج (${enriched.reason}): يرجى إرسال كائن JSON صالح فقط."
+                        onLog("تنبيه صياغة النموذج (محاولة تصحيح $modelFormatRetries من $maxModelFormatRetries): ${enriched.reason}")
+                        history += StepRecord(
+                            stepNumber = step,
+                            screenPackage = snapshot.activePackage,
+                            screenSignature = snapshot.signature(),
+                            actionSummary = correctionMsg,
+                            actionKey = "retry_format:$modelFormatRetries"
+                        )
+                        continue
+                    }
+
+                    resolvedAction = enriched
                 }
+
+                resolvedAction
             }
 
             when (val actionGuard = safetyGuard.inspectActionBeforeExecution(proposedAction, snapshot, history)) {
@@ -253,7 +294,7 @@ class AgentLoopEngine(
 
                 else -> {
                     // Re-read & revalidate right before dispatching any click/type/action.
-                    val liveSnapshot = screenReader.readCurrentScreen()
+                    val liveSnapshot = readScreenWithTransitionRetry()
                     stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
 
                     val verifiedSnapshot = when (
@@ -290,7 +331,14 @@ class AgentLoopEngine(
                         }
                     }
 
-                    val desc = describeActionArabic(proposedAction)
+                    val desc = if (isLocalSelfLaunchFromOwnApp &&
+                        proposedAction is AgentAction.OpenApp &&
+                        proposedAction.packageName == SafetyPolicy.MAPS_PACKAGE
+                    ) {
+                        "جاري فتح خرائط Google..."
+                    } else {
+                        describeActionArabic(proposedAction)
+                    }
                     onStateChanged(AgentState.Running(step, policy.maxSteps, desc))
                     onLog("خطوة $step: $desc")
 
@@ -332,13 +380,23 @@ class AgentLoopEngine(
 
                         is ExecutionOutcome.Success -> {
                             val preSig = verifiedSnapshot.signature()
+                            val actionSummary = if (proposedAction is AgentAction.TypeText &&
+                                execOutcome.message.contains("تم النقر على شريط البحث لفتحه")
+                            ) {
+                                execOutcome.message
+                            } else {
+                                desc
+                            }
                             history += StepRecord(
                                 stepNumber = step,
                                 screenPackage = verifiedSnapshot.activePackage,
                                 screenSignature = preSig,
-                                actionSummary = desc,
+                                actionSummary = actionSummary,
                                 actionKey = proposedAction.dedupKey()
                             )
+                            if (actionSummary != desc) {
+                                onLog("تحديث الإجراء: $actionSummary")
+                            }
 
                             onStateChanged(
                                 AgentState.Running(step, policy.maxSteps, "بانتظار استجابة الواجهة...")
@@ -349,20 +407,26 @@ class AgentLoopEngine(
                                     stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
                                     return finishStopped(onStateChanged, onLog)
                                 }
-                                is WaitResult.Unreadable -> return finishWaiting(
-                                    reason = "تعذرت قراءة الشاشة بعد التنفيذ",
-                                    detail = waitResult.reason,
-                                    onStateChanged = onStateChanged,
-                                    onLog = onLog
-                                )
-                                WaitResult.TimedOut -> return finishWaiting(
-                                    reason = "انتهت مهلة استجابة الواجهة",
-                                    detail = "لم تتغير الشاشة أو تظهر النتيجة المتوقعة بعد '$desc'. لم أكرر الإجراء لعدم وضوح النتيجة؛ يرجى التحقق يدوياً.",
-                                    onStateChanged = onStateChanged,
-                                    onLog = onLog
-                                )
+                                is WaitResult.Unreadable -> {
+                                    return finishWaiting(
+                                        reason = "تعذرت قراءة الشاشة بعد التنفيذ",
+                                        detail = waitResult.reason,
+                                        onStateChanged = onStateChanged,
+                                        onLog = onLog
+                                    )
+                                }
+                                is WaitResult.TimedOut -> {
+                                    return finishWaiting(
+                                        reason = "انتهت مهلة استجابة الواجهة",
+                                        detail = "لم تتغير الشاشة أو تظهر النتيجة المتوقعة بعد '$actionSummary'. لم أكرر الإجراء لعدم وضوح النتيجة؛ يرجى التحقق يدوياً.",
+                                        onStateChanged = onStateChanged,
+                                        onLog = onLog
+                                    )
+                                }
                                 is WaitResult.Changed -> {
-                                    if (proposedAction is AgentAction.TypeText && !proposedAction.submitSearch) {
+                                    if (proposedAction is AgentAction.TypeText && !proposedAction.submitSearch &&
+                                        !execOutcome.message.contains("تم النقر على شريط البحث لفتحه")
+                                    ) {
                                         val textPresent = TextVerificationHelper.verifyTypedTextInSnapshot(
                                             snapshot = waitResult.snapshot,
                                             nodeId = proposedAction.nodeId,
@@ -397,6 +461,25 @@ class AgentLoopEngine(
             stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
             throw cancel
         }
+    }
+
+    private suspend fun readScreenWithTransitionRetry(): ScreenSnapshot? {
+        var lastSnapshot: ScreenSnapshot? = null
+        for (attempt in 0 until waitConfig.transitionRetryAttempts) {
+            if (isInterrupted()) return null
+            val snapshot = screenReader.readCurrentScreen()
+            if (isInterrupted()) return null
+            if (snapshot != null) {
+                lastSnapshot = snapshot
+                if (snapshot.nodes.isNotEmpty() && snapshot.activePackage.isNotBlank()) {
+                    return snapshot
+                }
+            }
+            if (attempt < waitConfig.transitionRetryAttempts - 1) {
+                delay(waitConfig.transitionRetryIntervalMs)
+            }
+        }
+        return lastSnapshot
     }
 
     private fun isInterrupted(): Boolean =
@@ -446,26 +529,32 @@ class AgentLoopEngine(
             else -> waitConfig.interactionTimeoutMs
         }
         val deadlineMs = clockMs() + timeoutMs
+        var lastObserved: ScreenSnapshot? = preSnapshot
 
         while (true) {
             if (isInterrupted()) return WaitResult.Interrupted
 
             val current = screenReader.readCurrentScreen()
             if (isInterrupted()) return WaitResult.Interrupted
+            if (current != null) {
+                lastObserved = current
+            }
 
             if (current != null) {
                 val satisfied = when (action) {
                     is AgentAction.OpenApp ->
                         current.activePackage == action.packageName && current.nodes.isNotEmpty()
                     is AgentAction.TypeText -> {
-                        if (!action.submitSearch) {
+                        if (current.signature() != preSignature) {
+                            true
+                        } else if (!action.submitSearch) {
                             TextVerificationHelper.verifyTypedTextInSnapshot(
                                 snapshot = current,
                                 nodeId = action.nodeId,
                                 expectedText = action.text
                             )
                         } else {
-                            current.signature() != preSignature
+                            false
                         }
                     }
                     else -> current.signature() != preSignature
@@ -478,9 +567,12 @@ class AgentLoopEngine(
             val remaining = deadlineMs - clockMs()
             if (remaining <= 0L) {
                 return if (current == null && preSnapshot.activePackage.isNotBlank()) {
-                    WaitResult.Unreadable("توقفت استجابة شجرة الواجهة أثناء الانتظار؛ يرجى مراجعة الشاشة.")
+                    WaitResult.Unreadable(
+                        reason = "توقفت استجابة شجرة الواجهة أثناء الانتظار؛ يرجى مراجعة الشاشة.",
+                        lastSnapshot = lastObserved
+                    )
                 } else {
-                    WaitResult.TimedOut
+                    WaitResult.TimedOut(lastObserved)
                 }
             }
 
@@ -490,17 +582,26 @@ class AgentLoopEngine(
         }
     }
 
-    private suspend fun decideWithStopSupport(request: AgentPromptRequest): AiDecisionResult? {
+    private suspend fun decideWithStopSupport(request: AgentPromptRequest): AiDecisionResult? =
+        runCancellableWithStopSupport(
+            onCancel = { aiProvider.cancelPending() },
+            block = { aiProvider.decideNextStep(request) }
+        )
+
+    private suspend fun <T> runCancellableWithStopSupport(
+        onCancel: () -> Unit,
+        block: suspend () -> T
+    ): T? {
         if (isInterrupted()) return null
         return coroutineScope {
-            val aiJob = async { aiProvider.decideNextStep(request) }
+            val workJob = async { block() }
             val stopWaiter = launch {
                 stopSignal.await()
-                aiProvider.cancelPending()
-                aiJob.cancel()
+                onCancel()
+                workJob.cancel()
             }
             val result = try {
-                aiJob.await()
+                workJob.await()
             } finally {
                 stopWaiter.cancel()
             }
@@ -561,14 +662,12 @@ class AgentLoopEngine(
     }
 
     private fun resolveTargetPackageForTask(taskArabic: String, defaultPkg: String): String {
+        val trimmedDefault = defaultPkg.trim()
+        if (trimmedDefault.isNotBlank()) return trimmedDefault
         val lower = taskArabic.lowercase()
         return when {
-            lower.contains("ساعة") || lower.contains("منبه") || lower.contains("clock") -> "com.android.deskclock"
-            lower.contains("حاسبة") || lower.contains("calculator") -> "com.miui.calculator"
-            lower.contains("إعدادات") || lower.contains("اعدادات") || lower.contains("settings") || lower.contains("ضبط") -> "com.android.settings"
-            lower.contains("خرائط") || lower.contains("maps") || lower.contains("صيدلية") || lower.contains("وقود") -> SafetyPolicy.MAPS_PACKAGE
-            defaultPkg.isNotBlank() -> defaultPkg
-            else -> SafetyPolicy.MAPS_PACKAGE
+            lower.contains("خرائط") || lower.contains("maps") || lower.contains("صيدلية") -> SafetyPolicy.MAPS_PACKAGE
+            else -> ""
         }
     }
 }

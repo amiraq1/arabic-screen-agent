@@ -5,26 +5,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- Optional user-controlled permissions (never auto-requested; sensor/hardware features stay disabled until explicit feature opt-in) -->
+    <!-- Optional user-controlled permissions (never auto-requested; microphone stays inactive until explicit tap) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <uses-feature android:name="android.hardware.location" android:required="false" />
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- Intent queries for discoverable launcher apps, system settings, and speech recognition -->
+    <!-- Intent queries for launcher apps and system speech recognition -->
     <queries>
         <package android:name="com.google.android.apps.maps" />
-        <package android:name="com.android.settings" />
-        <package android:name="com.android.deskclock" />
-        <package android:name="com.google.android.deskclock" />
-        <package android:name="com.miui.calculator" />
-        <package android:name="com.google.android.calculator" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -32,14 +21,12 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-        <intent>
-            <action android:name="android.settings.SETTINGS" />
-        </intent>
     </queries>
 
     <application
         android:name=".AgentApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="@string/app_name"
         android:supportsRtl="true"

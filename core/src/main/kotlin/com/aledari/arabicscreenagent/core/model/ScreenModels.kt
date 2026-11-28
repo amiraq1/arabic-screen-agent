@@ -16,7 +16,8 @@ data class Bounds(
     val centerX: Int get() = left + width / 2
     val centerY: Int get() = top + height / 2
 
-    fun isValid(): Boolean = width > 0 && height > 0 && right > 0 && bottom > 0
+    fun isValid(): Boolean =
+        width > 0 && height > 0 && right > 0 && bottom > 0 && centerX >= 0 && centerY >= 0
 
     fun isWithinShift(other: Bounds, maxCenterDeltaPx: Int = 40): Boolean =
         abs(centerX - other.centerX) <= maxCenterDeltaPx &&

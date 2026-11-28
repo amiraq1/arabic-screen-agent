@@ -21,7 +21,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:accessibilityHeading="true"
-        android:text="التطبيقات والنطاق المسموح حالياً"
+        android:text="وضع التشغيل وحماية البيانات"
         android:textAppearance="?attr/textAppearanceTitleMedium"
         android:textColor="@color/md_theme_onSurface"
         android:textStyle="bold" />

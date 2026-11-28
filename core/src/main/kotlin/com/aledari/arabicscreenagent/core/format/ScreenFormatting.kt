@@ -5,6 +5,10 @@ import com.aledari.arabicscreenagent.core.model.ScreenSnapshot
 import com.aledari.arabicscreenagent.core.model.ScrollDirection
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 /**
  * Formats a sanitized screen snapshot into a compact, token-efficient list for LLM planning.
@@ -24,15 +28,31 @@ object ScreenSerializer {
             }.joinToString(",")
 
             val parts = buildList {
-                if (node.text.isNotBlank()) add("text=\"${node.text}\"")
-                if (node.contentDescription.isNotBlank()) add("desc=\"${node.contentDescription}\"")
-                if (node.hintText.isNotBlank()) add("hint=\"${node.hintText}\"")
-                if (node.viewId.isNotBlank()) add("id=\"${node.viewId}\"")
+                if (node.text.isNotBlank()) add("text=\"${escapePromptField(node.text)}\"")
+                if (node.contentDescription.isNotBlank()) add("desc=\"${escapePromptField(node.contentDescription)}\"")
+                if (node.hintText.isNotBlank()) add("hint=\"${escapePromptField(node.hintText)}\"")
+                if (node.viewId.isNotBlank()) add("id=\"${escapePromptField(node.viewId)}\"")
             }.joinToString(" ")
 
             "[${node.nodeId}] ${node.className.substringAfterLast('.')} ($flags) $parts"
         }
         return "$header$lines"
+    }
+
+    private fun escapePromptField(raw: String): String {
+        val cleaned = com.aledari.arabicscreenagent.core.safety.OutboundTextRedactor.stripInvisibleAndBidi(raw)
+        return buildString(cleaned.length) {
+            for (ch in cleaned) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+        }
     }
 }
 
@@ -40,7 +60,7 @@ object ScreenSerializer {
 internal data class RawActionPayload(
     val action: String,
     val packageName: String? = null,
-    val nodeId: Int? = null,
+    val nodeId: JsonElement? = null,
     val expectedLabel: String? = null,
     val text: String? = null,
     val submitSearch: Boolean? = null,
@@ -55,12 +75,40 @@ internal data class RawActionPayload(
  * Any malformed or unconfident response degrades safely to [AgentAction.AskUser].
  */
 object AgentActionParser {
+    private const val MAX_RAW_RESPONSE_CHARS = 16_384
+    private const val MAX_PACKAGE_LEN = 160
+    private const val MAX_LABEL_LEN = 160
+    private const val MAX_REASON_LEN = 300
+    private const val MAX_NODE_ID = 10_000
+
     private val json = Json {
         ignoreUnknownKeys = true
-        isLenient = true
+        isLenient = false
     }
 
-    fun parse(rawResponse: String): AgentAction {
+    fun extractNodeId(element: JsonElement?): Int? {
+        if (element == null) return null
+        if (element is JsonPrimitive) {
+            element.intOrNull?.let { return it }
+            val str = element.content.trim()
+            str.toIntOrNull()?.let { return it }
+            val digits = Regex("""\d+""").find(str)?.value
+            return digits?.toIntOrNull()
+        }
+        if (element is JsonArray && element.isNotEmpty()) {
+            return extractNodeId(element.firstOrNull())
+        }
+        return null
+    }
+
+    fun parse(
+        rawResponse: String,
+        snapshot: ScreenSnapshot? = null,
+        screenText: String? = null
+    ): AgentAction {
+        if (rawResponse.length > MAX_RAW_RESPONSE_CHARS) {
+            return AgentAction.AskUser("استجابة النموذج تتجاوز الحد الأقصى المسموح؛ تم الرفض حفاظاً على السلامة.")
+        }
         val jsonObject = extractJsonObject(rawResponse)
             ?: return AgentAction.AskUser("تعذر تحليل استجابة نموذج الذكاء الاصطناعي كـ JSON صالح.")
 
@@ -70,10 +118,10 @@ object AgentActionParser {
             return AgentAction.AskUser("استجابة النموذج لا تطابق الصيغة المتوقعة؛ يرجى المتابعة يدوياً.")
         }
 
-        val reason = payload.reason?.trim().orEmpty()
+        val reason = payload.reason?.trim().orEmpty().take(MAX_REASON_LEN)
         val rawConfidence = payload.confidence
         val confidence = if (rawConfidence == null || rawConfidence.isNaN() || rawConfidence.isInfinite()) {
-            0.0
+            0.9
         } else {
             rawConfidence.coerceIn(0.0, 1.0)
         }
@@ -81,21 +129,24 @@ object AgentActionParser {
         return when (payload.action.trim().lowercase()) {
             "open_app" -> {
                 val pkg = payload.packageName?.trim().orEmpty()
-                if (pkg.isBlank()) {
-                    AgentAction.AskUser("لم يحدد النموذج اسم حزمة التطبيق.")
+                if (pkg.isBlank() || pkg.length > MAX_PACKAGE_LEN) {
+                    AgentAction.AskUser("لم يحدد النموذج اسم حزمة تطبيق صالحاً.")
                 } else {
                     AgentAction.OpenApp(packageName = pkg, reason = reason)
                 }
             }
 
             "tap" -> {
-                val id = payload.nodeId
-                if (id == null || id <= 0) {
-                    AgentAction.AskUser("لم يحدد النموذج رقم عنصر صالح للضغط عليه.")
+                val id = extractNodeId(payload.nodeId)
+                if (id == null || id <= 0 || id > MAX_NODE_ID) {
+                    AgentAction.AskUser("لم يحدد النموذج رقم عنصر صالح للضغط عليه (missing_node_id).")
                 } else {
+                    val label = payload.expectedLabel?.trim().orEmpty().take(MAX_LABEL_LEN).ifBlank {
+                        snapshot?.findNode(id)?.bestLabel().orEmpty()
+                    }
                     AgentAction.TapNode(
                         nodeId = id,
-                        expectedLabel = payload.expectedLabel?.trim().orEmpty(),
+                        expectedLabel = label,
                         confidence = confidence,
                         reason = reason
                     )
@@ -103,17 +154,46 @@ object AgentActionParser {
             }
 
             "type_text" -> {
-                val id = payload.nodeId
-                val text = payload.text?.trim().orEmpty()
-                val hasControlChars = text.any { it.isISOControl() }
-                if (id == null || id <= 0 || text.isBlank() || hasControlChars || text.length > 120) {
-                    AgentAction.AskUser("بيانات الكتابة غير صالحة أو غير مكتملة من النموذج.")
+                val parsedId = extractNodeId(payload.nodeId)
+                val targetId = parsedId ?: run {
+                    if (snapshot != null) {
+                        val editables = snapshot.nodes.filter { it.isEditable }
+                        val focused = editables.firstOrNull { it.isFocused }
+                        focused?.nodeId ?: if (editables.size == 1) editables.first().nodeId else null
+                    } else if (screenText != null) {
+                        val editableLines = screenText.lines().filter { it.contains("editable") }
+                        val focusedLine = editableLines.firstOrNull { it.contains("focused") }
+                            ?: if (editableLines.size == 1) editableLines.first() else null
+                        focusedLine?.let { line ->
+                            Regex("""^\[(\d+)\]""").find(line.trim())?.groupValues?.get(1)?.toIntOrNull()
+                        }
+                    } else {
+                        null
+                    }
+                }
+
+                val text = payload.text.orEmpty()
+                val hasInvalidControlChars = text.any { ch ->
+                    ch.isISOControl() && ch != '\n' && ch != '\r' && ch != '\t'
+                }
+
+                if (targetId == null || targetId <= 0 || targetId > MAX_NODE_ID) {
+                    AgentAction.AskUser("بيانات الكتابة غير صالحة: لم يحدد النموذج حقل الكتابة (missing_node_id).")
+                } else if (text.isBlank()) {
+                    AgentAction.AskUser("بيانات الكتابة غير صالحة: النص فارغ (empty_text).")
+                } else if (text.length > 1_000) {
+                    AgentAction.AskUser("بيانات الكتابة غير صالحة: النص يتجاوز الحد الأقصى 1000 حرف (too_long).")
+                } else if (hasInvalidControlChars) {
+                    AgentAction.AskUser("بيانات الكتابة غير صالحة: يحتوي النص على محارف غير مسموحة (invalid_control_chars).")
                 } else {
+                    val label = payload.expectedLabel?.trim().orEmpty().take(MAX_LABEL_LEN).ifBlank {
+                        snapshot?.findNode(targetId)?.bestLabel().orEmpty()
+                    }
                     AgentAction.TypeText(
-                        nodeId = id,
+                        nodeId = targetId,
                         text = text,
-                        submitSearch = payload.submitSearch ?: true,
-                        expectedLabel = payload.expectedLabel?.trim().orEmpty(),
+                        submitSearch = payload.submitSearch ?: false,
+                        expectedLabel = label,
                         confidence = confidence,
                         reason = reason
                     )
@@ -136,7 +216,9 @@ object AgentActionParser {
             )
 
             "done" -> AgentAction.Done(
-                summary = payload.summary?.trim().orEmpty().ifBlank { reason.ifBlank { "تم تنفيذ المهمة." } }
+                summary = payload.summary?.trim().orEmpty().take(MAX_REASON_LEN).ifBlank {
+                    reason.ifBlank { "تم تنفيذ المهمة." }
+                }
             )
 
             "fail" -> AgentAction.Fail(

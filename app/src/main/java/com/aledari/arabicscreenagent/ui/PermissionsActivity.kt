@@ -75,41 +75,6 @@ class PermissionsActivity : AppCompatActivity() {
         renderAllSections()
     }
 
-    private val cameraLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        PermissionPromptPrefs.saveOutcome(
-            context = this,
-            key = PermissionPromptPrefs.KEY_CAMERA,
-            granted = granted,
-            shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
-                this,
-                Manifest.permission.CAMERA
-            )
-        )
-        renderAllSections()
-    }
-
-    private val locationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        val fineGranted = isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
-        val rationale = ActivityCompat.shouldShowRequestPermissionRationale(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) || ActivityCompat.shouldShowRequestPermissionRationale(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        PermissionPromptPrefs.saveOutcome(
-            context = this,
-            key = PermissionPromptPrefs.KEY_LOCATION,
-            granted = fineGranted,
-            shouldShowRationale = rationale
-        )
-        renderAllSections()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_permissions)
@@ -229,7 +194,7 @@ class PermissionsActivity : AppCompatActivity() {
                 badgeBgRes = if (internetPolicy.isActiveExternal) R.color.status_warning_container else R.color.status_info_container,
                 badgeFgRes = if (internetPolicy.isActiveExternal) R.color.status_on_warning_container else R.color.status_on_info_container,
                 statusLine = internetPolicy.statusText,
-                details = "في الوضع المحلي لا تخرج أي حزمة شبكة من التطبيق. عند تفعيل مزود خارجي اختيارياً، ترسل نصوص الخرائط وأمرك تلقائياً دون مراجعة قبل كل خطوة مع بقاء الحظر على تطبيقنا والشاشات الحساسة، ويمكنك إلغاء الموافقة وإيقاف الإرسال في أي وقت.",
+                details = "في الوضع المحلي لا تخرج أي حزمة شبكة من التطبيق. عند تفعيل مزود خارجي للجلسة الحالية، تُصفَّر الموافقة تلقائياً عند إغلاق التطبيق مع بقاء الحظر على تطبيقنا والنوافذ غير القابلة للتحقق والأسرار.",
                 primaryLabel = "مراجعة أو تعطيل الإرسال في الإعدادات",
                 onPrimaryClick = {
                     startActivity(Intent(this, SettingsActivity::class.java))
@@ -279,103 +244,7 @@ class PermissionsActivity : AppCompatActivity() {
             }
         )
 
-        // 6. Location (Coarse & Fine together per Android 12–16 rules)
-        val coarseGranted = isPermissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
-        val fineGranted = isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
-        val coarseRationale = ActivityCompat.shouldShowRequestPermissionRationale(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        val fineRationale = ActivityCompat.shouldShowRequestPermissionRationale(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        )
-        val locRecord = loadRecord(KEY_LOCATION)
-        val locState = PermissionStatusResolver.resolveLocationState(
-            coarseGranted = coarseGranted,
-            fineGranted = fineGranted,
-            shouldShowCoarseRationale = coarseRationale,
-            shouldShowFineRationale = fineRationale,
-            record = locRecord
-        )
-        val canPromptFineUpgrade = !((locRecord.sawRationale && !fineRationale) || locRecord.deniedWithoutRationaleCount >= 2)
-        if (locState == RuntimePermissionState.GRANTED_APPROXIMATE_ONLY) {
-            addPermissionCard(
-                parent = optionalContainer,
-                spec = CardRenderSpec(
-                    iconRes = R.drawable.ic_location,
-                    iconTintRes = R.color.status_info_accent,
-                    title = PermissionCatalog.locationSpec.titleArabic,
-                    meta = PermissionCatalog.locationSpec.androidPermissionLabel,
-                    badgeText = "تقريبي فقط",
-                    badgeBgRes = R.color.status_info_container,
-                    badgeFgRes = R.color.status_on_info_container,
-                    statusLine = "الحالة: ممنوح بشكل تقريبي فقط (احترمنا اختيارك؛ ولا يقرأ التطبيق موقعك حالياً).",
-                    details = "${PermissionCatalog.locationSpec.explanationArabic}\n${PermissionCatalog.locationSpec.currentUsageGuaranteeArabic}",
-                    primaryLabel = if (canPromptFineUpgrade) "طلب الترقية للدقيق (اختياري)" else "الإعدادات للترقية للدقيق",
-                    onPrimaryClick = {
-                        if (canPromptFineUpgrade) {
-                            showPreActionDialog(PermissionCatalog.locationSpec) {
-                                locationLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            }
-                        } else {
-                            openAppSettingsWithNote("مراجعة إذن الموقع", "يمكنك التبديل بين التقريبي والدقيق أو السحب من إعدادات التطبيق.")
-                        }
-                    },
-                    secondaryLabel = "إعدادات التطبيق",
-                    onSecondaryClick = {
-                        openAppSettingsWithNote("إدارة إذن الموقع", "يمكنك إبقاء الموقع تقريبياً أو سحبه بالكامل من إعدادات التطبيق.")
-                    }
-                )
-            )
-        } else {
-            addRuntimePermissionCard(
-                parent = optionalContainer,
-                iconRes = R.drawable.ic_location,
-                spec = PermissionCatalog.locationSpec,
-                state = locState,
-                askButtonLabel = "طلب إذن الموقع",
-                retryButtonLabel = "إعادة طلب الموقع",
-                grantedDetailSuffix = "ممنوحة (موقع دقيق وتقريبي) — ولا يقرأ التطبيق موقعك حالياً.",
-                onRequestSystemPrompt = {
-                    locationLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        )
-                    )
-                }
-            )
-        }
-
-        // 7. Camera (CAMERA)
-        val camGranted = isPermissionGranted(Manifest.permission.CAMERA)
-        val camRationale = ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.CAMERA)
-        val camState = PermissionStatusResolver.resolveRuntimeState(
-            sdkInt = Build.VERSION.SDK_INT,
-            minRequiredSdk = 23,
-            isGranted = camGranted,
-            shouldShowRationale = camRationale,
-            record = loadRecord(KEY_CAMERA)
-        )
-        addRuntimePermissionCard(
-            parent = optionalContainer,
-            iconRes = R.drawable.ic_camera,
-            spec = PermissionCatalog.cameraSpec,
-            state = camState,
-            askButtonLabel = "طلب إذن الكاميرا",
-            retryButtonLabel = "إعادة طلب الكاميرا",
-            onRequestSystemPrompt = {
-                cameraLauncher.launch(Manifest.permission.CAMERA)
-            }
-        )
-
-        // 8. Battery optimization exemption (HyperOS / Doze)
+        // 6. Battery optimization exemption (HyperOS / Doze)
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         val ignoringBattery = powerManager.isIgnoringBatteryOptimizations(packageName)
         addPermissionCard(
@@ -434,13 +303,13 @@ class PermissionsActivity : AppCompatActivity() {
             spec = CardRenderSpec(
                 iconRes = R.drawable.ic_lock,
                 iconTintRes = R.color.status_neutral_accent,
-                title = "الرسائل والمكالمات وجهات الاتصال والنوافذ الإضافية",
-                meta = "SEND_SMS • CALL_PHONE • READ_CONTACTS • SYSTEM_ALERT_WINDOW • QUERY_ALL_PACKAGES",
-                badgeText = "غير مضافة",
+                title = "الكاميرا والموقع والرسائل والمكالمات وجهات الاتصال",
+                meta = "CAMERA • LOCATION • SEND_SMS • CALL_PHONE • READ_CONTACTS • SYSTEM_ALERT_WINDOW • QUERY_ALL_PACKAGES",
+                badgeText = "محذوفة / غير مضافة",
                 badgeBgRes = R.color.status_neutral_container,
                 badgeFgRes = R.color.status_on_neutral_container,
-                statusLine = "الحالة: غير مصرح بها في التطبيق ومحظورة سلوكياً.",
-                details = "يبقي حارس الأمان (SafetyGuard) حظر الدفع والحذف وإرسال الرسائل والمكالمات والخروج من خرائط Google فعالاً في كل الأوضاع.",
+                statusLine = "الحالة: غير مصرح بها في ملف Manifest ومحظورة برمجياً.",
+                details = "حُذفت أذونات الكاميرا والموقع بالكامل وفق مبدأ أقل صلاحية، ويبقى النطاق محصوراً بتطبيقنا وخرائط Google فقط.",
                 primaryLabel = null,
                 onPrimaryClick = null
             )
@@ -684,7 +553,5 @@ class PermissionsActivity : AppCompatActivity() {
     companion object {
         private const val KEY_NOTIFICATIONS = PermissionPromptPrefs.KEY_NOTIFICATIONS
         private const val KEY_MICROPHONE = PermissionPromptPrefs.KEY_MICROPHONE
-        private const val KEY_CAMERA = PermissionPromptPrefs.KEY_CAMERA
-        private const val KEY_LOCATION = PermissionPromptPrefs.KEY_LOCATION
     }
 }

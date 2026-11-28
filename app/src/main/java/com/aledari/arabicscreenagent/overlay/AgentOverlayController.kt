@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -14,6 +15,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.aledari.arabicscreenagent.R
 import com.aledari.arabicscreenagent.core.model.AgentState
 import com.aledari.arabicscreenagent.core.model.Bounds
 
@@ -63,35 +65,50 @@ class AgentOverlayController(
                 is AgentState.Idle -> hideInternal()
                 is AgentState.Running -> {
                     ensureAttached()
-                    tvStatus?.text = "الخطوة ${state.step}/${state.maxSteps}: ${state.statusArabic}"
+                    tvStatus?.text = context.getString(
+                        R.string.overlay_status_running,
+                        state.step,
+                        state.maxSteps,
+                        state.statusArabic
+                    )
                     btnStop?.visibility = View.VISIBLE
                     btnRevokeConsent?.visibility = if (externalModeActive) View.VISIBLE else View.GONE
                     btnDismiss?.visibility = View.GONE
                 }
                 is AgentState.WaitingForUser -> {
                     ensureAttached()
-                    tvStatus?.text = "${state.reasonArabic}\n${state.detailArabic}"
+                    tvStatus?.text = context.getString(
+                        R.string.overlay_status_waiting,
+                        state.reasonArabic,
+                        state.detailArabic
+                    )
                     btnStop?.visibility = View.GONE
                     btnRevokeConsent?.visibility = View.GONE
                     btnDismiss?.visibility = View.VISIBLE
                 }
                 is AgentState.Completed -> {
                     ensureAttached()
-                    tvStatus?.text = "تمت المهمة: ${state.summaryArabic}"
+                    tvStatus?.text = context.getString(
+                        R.string.overlay_status_completed,
+                        state.summaryArabic
+                    )
                     btnStop?.visibility = View.GONE
                     btnRevokeConsent?.visibility = View.GONE
                     btnDismiss?.visibility = View.VISIBLE
                 }
                 is AgentState.StoppedByUser -> {
                     ensureAttached()
-                    tvStatus?.text = "تم إيقاف المساعد فوراً."
+                    tvStatus?.text = context.getString(R.string.overlay_status_stopped)
                     btnStop?.visibility = View.GONE
                     btnRevokeConsent?.visibility = View.GONE
                     btnDismiss?.visibility = View.VISIBLE
                 }
                 is AgentState.Failed -> {
                     ensureAttached()
-                    tvStatus?.text = "توقف بسبب خطأ: ${state.reasonArabic}"
+                    tvStatus?.text = context.getString(
+                        R.string.overlay_status_failed,
+                        state.reasonArabic
+                    )
                     btnStop?.visibility = View.GONE
                     btnRevokeConsent?.visibility = View.GONE
                     btnDismiss?.visibility = View.VISIBLE
@@ -115,65 +132,70 @@ class AgentOverlayController(
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             elevation = dp(8).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0161D21"))
+                setColor(Color.parseColor("#F2141418"))
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#557FD0EC"))
+                setStroke(dp(1), Color.parseColor("#27272F"))
             }
         }
 
         val headerView = TextView(context).apply {
-            text = "مساعد الشاشة الشخصي"
-            setTextColor(Color.parseColor("#7FD0EC"))
+            text = context.getString(R.string.overlay_title)
+            setTextColor(Color.parseColor("#818CF8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
         }
 
         val statusView = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.parseColor("#F4F4F5"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setLineSpacing(0f, 1.2f)
-            maxLines = 4
+            maxLines = 10
+            ellipsize = TextUtils.TruncateAt.END
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(0, dp(4), 0, 0)
         }
 
         val stopButton = Button(context).apply {
-            text = "إيقاف فوري (STOP)"
+            text = context.getString(R.string.overlay_stop_button)
+            contentDescription = context.getString(R.string.overlay_stop_button)
             isAllCaps = false
             minHeight = dp(48)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, Typeface.BOLD)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#D32F2F"))
+                setColor(Color.parseColor("#DC2626"))
                 cornerRadius = dp(14).toFloat()
             }
             setOnClickListener { onStopClicked() }
         }
 
         val revokeButton = Button(context).apply {
-            text = "إلغاء الموافقة وإيقاف الإرسال"
+            text = context.getString(R.string.overlay_revoke_button)
+            contentDescription = context.getString(R.string.overlay_revoke_button)
             isAllCaps = false
-            minHeight = dp(44)
+            minHeight = dp(48)
             visibility = View.GONE
-            setTextColor(Color.parseColor("#FFE082"))
+            setTextColor(Color.parseColor("#FCD34D"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#3B2B0E"))
+                setColor(Color.parseColor("#2B1D07"))
                 cornerRadius = dp(14).toFloat()
             }
             setOnClickListener { onRevokeConsentClicked() }
         }
 
         val dismissButton = Button(context).apply {
-            text = "إخفاء"
+            text = context.getString(R.string.overlay_dismiss_button)
+            contentDescription = context.getString(R.string.overlay_dismiss_button)
             isAllCaps = false
             minHeight = dp(48)
             visibility = View.GONE
-            setTextColor(Color.parseColor("#E3E8EC"))
+            setTextColor(Color.parseColor("#E4E4E7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2A353B"))
+                setColor(Color.parseColor("#1E1E24"))
                 cornerRadius = dp(14).toFloat()
             }
             setOnClickListener { hideInternal() }
@@ -190,8 +212,12 @@ class AgentOverlayController(
         container.addView(revokeButton, buttonParams)
         container.addView(dismissButton, buttonParams)
 
+        val overlayWidth = (context.resources.displayMetrics.widthPixels * 0.80f)
+            .toInt()
+            .coerceIn(dp(260), dp(304))
+
         val params = WindowManager.LayoutParams(
-            dp(260),
+            overlayWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,

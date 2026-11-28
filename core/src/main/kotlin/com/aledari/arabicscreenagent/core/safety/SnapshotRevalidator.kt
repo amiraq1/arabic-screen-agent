@@ -105,7 +105,7 @@ object SnapshotRevalidator {
         if (planned.packageName != live.packageName) return false
         if (planned.className != live.className) return false
         if (planned.viewId.isNotBlank() && planned.viewId != live.viewId) return false
-        if (requireEditable && !live.isEditable) return false
+        if (requireEditable && !live.isEditable && !live.isClickable) return false
         if (!live.bounds.isValid() || !planned.bounds.isWithinShift(live.bounds)) return false
 
         val pLabel = planned.bestLabel().lowercase()

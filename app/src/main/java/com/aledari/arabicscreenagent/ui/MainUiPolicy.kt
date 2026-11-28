@@ -31,6 +31,13 @@ object MainUiPolicy {
     const val PHARMACY_SHORTCUT_PROMPT = "افتح خرائط Google وابحث عن أقرب صيدلية"
     const val FUEL_SHORTCUT_PROMPT = "افتح خرائط Google وابحث عن أقرب محطة وقود"
 
+    /**
+     * External callers launching MainActivity may only prefill the prompt box;
+     * execution must always require an explicit user tap inside the app.
+     */
+    fun extractPrefillFromIncomingTask(extraTask: String?): String? =
+        extraTask?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+
     fun resolveProviderHeader(config: ProviderConfig): ProviderHeaderState {
         if (config.kind == ProviderKind.LOCAL_DRY_RUN) {
             return ProviderHeaderState(
@@ -42,9 +49,9 @@ object MainUiPolicy {
         }
 
         val shortProvider = when (config.kind) {
-            ProviderKind.OPENROUTER -> "OpenRouter"
-            ProviderKind.OPENAI_COMPATIBLE -> "OpenAI مخصص"
-            ProviderKind.GEMINI_REST -> "Gemini REST"
+            ProviderKind.OPENROUTER -> "\u2066OpenRouter\u2069"
+            ProviderKind.OPENAI_COMPATIBLE -> "\u2066OpenAI\u2069 مخصص"
+            ProviderKind.GEMINI_REST -> "\u2066Gemini REST\u2069"
             ProviderKind.LOCAL_DRY_RUN -> "محلي"
         }
 
@@ -80,9 +87,6 @@ object MainUiPolicy {
         val trimmed = taskText.trim().lowercase()
         if (trimmed.isEmpty()) return true
         return trimmed.contains("صيدلية") ||
-            trimmed.contains("ساعة") || trimmed.contains("منبه") || trimmed.contains("clock") ||
-            trimmed.contains("حاسبة") || trimmed.contains("calculator") ||
-            trimmed.contains("إعدادات") || trimmed.contains("اعدادات") || trimmed.contains("settings") || trimmed.contains("ضبط") ||
             trimmed.contains("خرائط") || trimmed.contains("maps")
     }
 
@@ -93,8 +97,7 @@ object MainUiPolicy {
                 LocalTaskSupportState.Supported
             } else {
                 LocalTaskSupportState.UnsupportedInLocalMode(
-                    "الوضع المحلي التجريبي يدعم (الساعة، الحاسبة، الإعدادات، وخرائط Google). " +
-                        "لتنفيذ «$trimmed» عبر تطبيقات أخرى، فعّل مزود AI خارجي من الإعدادات بموافقتك."
+                    "النسخة الحالية محصورة بخرائط Google فقط؛ والوضع المحلي التجريبي يدعم البحث عن «أقرب صيدلية» داخل خرائط Google."
                 )
             }
         }

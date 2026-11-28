@@ -31,26 +31,22 @@ class MainUiPolicyTest {
     }
 
     @Test
-    fun `local dry run supports core apps and warns clearly on unsupported external tasks`() {
+    fun `local dry run supports Maps pharmacy task and warns clearly on out-of-scope tasks`() {
         val localConfig = ProviderConfig(kind = ProviderKind.LOCAL_DRY_RUN)
 
         val pharmacy = MainUiPolicy.evaluateTaskSupport(MainUiPolicy.PHARMACY_SHORTCUT_PROMPT, localConfig)
         assertTrue(pharmacy is LocalTaskSupportState.Supported)
 
         val clockTask = MainUiPolicy.evaluateTaskSupport("افتح الساعة", localConfig)
-        assertTrue(clockTask is LocalTaskSupportState.Supported)
+        assertTrue(clockTask is LocalTaskSupportState.UnsupportedInLocalMode)
 
         val settingsTask = MainUiPolicy.evaluateTaskSupport("افتح الإعدادات", localConfig)
-        assertTrue(settingsTask is LocalTaskSupportState.Supported)
-
-        val calcTask = MainUiPolicy.evaluateTaskSupport("افتح الحاسبة", localConfig)
-        assertTrue(calcTask is LocalTaskSupportState.Supported)
+        assertTrue(settingsTask is LocalTaskSupportState.UnsupportedInLocalMode)
 
         val gmail = MainUiPolicy.evaluateTaskSupport("اقرأ رسائل Gmail", localConfig)
         assertTrue(gmail is LocalTaskSupportState.UnsupportedInLocalMode)
         val explanation = (gmail as LocalTaskSupportState.UnsupportedInLocalMode).explanationArabic
-        assertTrue(explanation.contains("الساعة") || explanation.contains("الإعدادات"))
-        assertTrue(explanation.contains("خارجي"))
+        assertTrue(explanation.contains("خرائط Google"))
 
         val approvedExternal = ProviderConfig(
             kind = ProviderKind.OPENROUTER,
@@ -61,7 +57,7 @@ class MainUiPolicyTest {
             authorizedBaseUrlForKey = ProviderDefaults.OPENROUTER_BASE_URL
         )
         assertTrue(
-            MainUiPolicy.evaluateTaskSupport("اقرأ رسائل Gmail", approvedExternal)
+            MainUiPolicy.evaluateTaskSupport("افتح خرائط Google", approvedExternal)
                 is LocalTaskSupportState.Supported
         )
     }
@@ -80,5 +76,15 @@ class MainUiPolicyTest {
         val blockers = (support as LocalTaskSupportState.ExternalBlockedByPolicy).blockersArabic
         assertTrue(blockers.any { it.contains("الموافقة") })
         assertTrue(blockers.any { it.contains("مفتاح") })
+    }
+
+    @Test
+    fun `incoming extra_task intent only produces bounded prefill text and ignores blank values`() {
+        assertTrue(MainUiPolicy.extractPrefillFromIncomingTask(null) == null)
+        assertTrue(MainUiPolicy.extractPrefillFromIncomingTask("   \n ") == null)
+        val trimmed = MainUiPolicy.extractPrefillFromIncomingTask("  افتح خرائط Google  ")
+        assertTrue(trimmed == "افتح خرائط Google")
+        val longText = "س".repeat(400)
+        assertTrue(MainUiPolicy.extractPrefillFromIncomingTask(longText)?.length == 300)
     }
 }

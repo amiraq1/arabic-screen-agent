@@ -40,41 +40,48 @@
                     android:textColor="@color/md_theme_onSurface"
                     android:textStyle="bold" />
 
-                <!-- شارة المزوّد القابلة للنقر -->
-                <LinearLayout
+                <!-- شارة المزوّد القابلة للنقر (منطقة لمس 48dp حول شارة مدمجة) -->
+                <FrameLayout
                     android:id="@+id/layoutProviderPill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:background="@drawable/bg_status_pill"
-                    android:backgroundTint="@color/status_neutral_container"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackgroundBorderless"
-                    android:gravity="center_vertical"
-                    android:minHeight="32dp"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
-                    android:paddingVertical="4dp">
+                    android:minHeight="48dp">
 
-                    <ImageView
-                        android:id="@+id/ivHeaderProviderDot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:layout_marginEnd="6dp"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/bg_status_dot"
-                        app:tint="@color/status_neutral_accent" />
-
-                    <TextView
-                        android:id="@+id/tvHeaderProviderName"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="الوضع المحلي (تجريبي)"
-                        android:textAppearance="?attr/textAppearanceLabelMedium"
-                        android:textColor="@color/status_on_neutral_container"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                        android:layout_gravity="center_vertical|start"
+                        android:background="@drawable/bg_status_pill"
+                        android:backgroundTint="@color/status_neutral_container"
+                        android:gravity="center_vertical"
+                        android:minHeight="30dp"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="4dp">
+
+                        <ImageView
+                            android:id="@+id/ivHeaderProviderDot"
+                            android:layout_width="8dp"
+                            android:layout_height="8dp"
+                            android:layout_marginEnd="6dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/bg_status_dot"
+                            app:tint="@color/status_neutral_accent" />
+
+                        <TextView
+                            android:id="@+id/tvHeaderProviderName"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="الوضع المحلي (تجريبي)"
+                            android:textAppearance="?attr/textAppearanceLabelMedium"
+                            android:textColor="@color/status_on_neutral_container"
+                            android:textDirection="rtl"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
             </LinearLayout>
 
             <ImageButton
@@ -269,7 +276,7 @@
                         android:layout_marginTop="4dp"
                         android:minHeight="48dp"
                         android:text="مراجعة إعدادات المزوّد"
-                        android:textColor="@color/md_theme_primary" />
+                        android:textColor="@color/status_on_warning_container" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -312,7 +319,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingMultiplier="1.25"
-                    android:text="مساعد نصي بالعربية بدون تصوير شاشة، محصور حالياً داخل خرائط Google."
+                    android:text="مساعد نصي بالعربية بدون تصوير شاشة، محصور حالياً داخل خرائط &#x2066;Google&#x2069;."
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="@color/md_theme_onSurfaceVariant" />
 
@@ -483,7 +490,7 @@
                             android:backgroundTint="@color/status_neutral_container"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="4dp"
-                            android:text="النطاق المسموح: خرائط Google فقط"
+                            android:text="وضع التشغيل: حر مع حماية فورية"
                             android:textAppearance="?attr/textAppearanceLabelSmall"
                             android:textColor="@color/status_on_neutral_container" />
 
@@ -579,6 +586,7 @@
                     android:layout_weight="1"
                     android:background="@null"
                     android:hint="اكتب أمرك بالعربية لخرائط Google..."
+                    android:imeOptions="actionSend"
                     android:importantForAutofill="no"
                     android:inputType="textMultiLine|textCapSentences"
                     android:lineSpacingMultiplier="1.2"

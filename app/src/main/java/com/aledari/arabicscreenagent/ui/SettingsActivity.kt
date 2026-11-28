@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -15,6 +16,7 @@ import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import com.aledari.arabicscreenagent.R
@@ -91,6 +93,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_settings)
 
         UiInsetsHelper.applyEdgeToEdge(
@@ -182,16 +185,30 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        val liveWatcher = object : TextWatcher {
+        etBaseUrl.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
+                tilBaseUrl.error = null
                 updatePolicyReadinessCard()
             }
-        }
-        etBaseUrl.addTextChangedListener(liveWatcher)
-        etModelId.addTextChangedListener(liveWatcher)
-        etApiKey.addTextChangedListener(liveWatcher)
+        })
+        etModelId.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                tilModelId.error = null
+                updatePolicyReadinessCard()
+            }
+        })
+        etApiKey.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                tilApiKey.error = null
+                updatePolicyReadinessCard()
+            }
+        })
 
         btnClearSavedKey.setOnClickListener {
             clearKeyRequested = true
@@ -318,10 +335,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun syncProviderCardsSelection() {
         val pairs = listOf(
-            Triple(cardProviderLocal, rbLocal, ProviderKind.LOCAL_DRY_RUN),
-            Triple(cardProviderOpenRouter, rbOpenRouter, ProviderKind.OPENROUTER),
-            Triple(cardProviderOpenAi, rbOpenAi, ProviderKind.OPENAI_COMPATIBLE),
-            Triple(cardProviderGemini, rbGemini, ProviderKind.GEMINI_REST)
+            Triple(cardProviderLocal, rbLocal, ProviderKind.LOCAL_DRY_RUN to getString(R.string.settings_provider_local_title)),
+            Triple(cardProviderOpenRouter, rbOpenRouter, ProviderKind.OPENROUTER to getString(R.string.settings_provider_openrouter_title)),
+            Triple(cardProviderOpenAi, rbOpenAi, ProviderKind.OPENAI_COMPATIBLE to getString(R.string.settings_provider_openai_title)),
+            Triple(cardProviderGemini, rbGemini, ProviderKind.GEMINI_REST to getString(R.string.settings_provider_gemini_title))
         )
         val density = resources.displayMetrics.density
         val selectedStrokePx = (2f * density).toInt().coerceAtLeast(2)
@@ -329,11 +346,15 @@ class SettingsActivity : AppCompatActivity() {
         val primaryColor = ContextCompat.getColor(this, R.color.md_theme_primary)
         val outlineColor = ContextCompat.getColor(this, R.color.md_theme_outlineVariant)
 
-        pairs.forEach { (card, radio, kind) ->
+        pairs.forEach { (card, radio, kindAndTitle) ->
+            val (kind, title) = kindAndTitle
             val selected = currentKind == kind
             radio.isChecked = selected
             card.strokeWidth = if (selected) selectedStrokePx else defaultStrokePx
             card.strokeColor = if (selected) primaryColor else outlineColor
+            val stateLabel = if (selected) "محدّد" else "غير محدّد"
+            ViewCompat.setStateDescription(card, stateLabel)
+            card.contentDescription = "$title — $stateLabel"
         }
     }
 
@@ -425,6 +446,7 @@ class SettingsActivity : AppCompatActivity() {
                 tilBaseUrl.error = precheck.baseUrlError
                 tilModelId.error = precheck.modelIdError
                 tilApiKey.error = precheck.apiKeyError
+                focusFirstInvalidField(precheck.modelIdError, precheck.baseUrlError, precheck.apiKeyError)
                 renderTestConnectionCard(
                     bgRes = R.color.md_theme_errorContainer,
                     fgRes = R.color.md_theme_onErrorContainer,
@@ -584,6 +606,7 @@ class SettingsActivity : AppCompatActivity() {
                 tilBaseUrl.error = validation.baseUrlError
                 tilModelId.error = validation.modelIdError
                 tilApiKey.error = validation.apiKeyError
+                focusFirstInvalidField(validation.modelIdError, validation.baseUrlError, validation.apiKeyError)
                 showFeedback(success = false, message = validation.summaryArabic)
                 return
             }
@@ -689,7 +712,7 @@ class SettingsActivity : AppCompatActivity() {
                 updated.kind == ProviderKind.LOCAL_DRY_RUN ->
                     "تم حفظ الوضع المحلي التجريبي بنجاح (لا يرسل أي بيانات للخارج)."
                 updated.externalScreenSharingApproved ->
-                    "تم حفظ الإعدادات والمفتاح المشفّر محلياً. سيتم الإرسال داخل خرائط Google بدون مراجعة قبل كل خطوة، ويمكنك إلغاء الموافقة في أي وقت."
+                    "تم حفظ الإعدادات والمفتاح المشفّر محلياً، وفُعّلت الموافقة حتى إلغائها يدوياً."
                 else ->
                     "تم حفظ الإعدادات بنجاح. الإرسال الخارجي معطل افتراضياً."
             }
@@ -707,6 +730,14 @@ class SettingsActivity : AppCompatActivity() {
         tilBaseUrl.error = null
         tilModelId.error = null
         tilApiKey.error = null
+    }
+
+    private fun focusFirstInvalidField(modelErr: String?, baseUrlErr: String?, apiKeyErr: String?) {
+        when {
+            modelErr != null -> etModelId.requestFocus()
+            baseUrlErr != null -> etBaseUrl.requestFocus()
+            apiKeyErr != null -> etApiKey.requestFocus()
+        }
     }
 
     private fun showFeedback(success: Boolean, message: String) {

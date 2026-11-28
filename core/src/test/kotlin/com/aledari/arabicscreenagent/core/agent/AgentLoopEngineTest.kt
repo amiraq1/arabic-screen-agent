@@ -522,7 +522,7 @@ class AgentLoopEngineTest {
     }
 
     @Test
-    fun `external AI never calls transport when window state is UNKNOWN or own app or foreign overlay`() = runBlocking {
+    fun `external AI never calls transport when consent is missing or screen has password or restricted root`() = runBlocking {
         var transportCalls = 0
         val spyTransport = object : HttpTransport {
             override fun postJson(
@@ -543,13 +543,14 @@ class AgentLoopEngineTest {
             externalScreenSharingApproved = true,
             ownPackage = "com.aledari.arabicscreenagent"
         )
-        val policy = SafetyPolicy(externalProviderSelected = true, allowExternalAi = true)
         val executor = object : ActionExecutor {
             override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome =
                 ExecutionOutcome.Success("ok")
         }
 
-        val unknownMapsReader = object : ScreenReader {
+        // 1. Missing consent blocks external transport
+        val unapprovedPolicy = SafetyPolicy(externalProviderSelected = true, allowExternalAi = false)
+        val mapsReader = object : ScreenReader {
             override suspend fun readCurrentScreen(): ScreenSnapshot = ScreenSnapshot(
                 timestampMs = 1L,
                 activePackage = SafetyPolicy.MAPS_PACKAGE,
@@ -558,60 +559,62 @@ class AgentLoopEngineTest {
                 nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا"))
             )
         }
-        val engineUnknown = AgentLoopEngine(
-            screenReader = unknownMapsReader,
+        val unapprovedEngine = AgentLoopEngine(
+            screenReader = mapsReader,
             actionExecutor = executor,
-            aiProvider = AiProviderFactory.create(externalConfig, spyTransport),
-            safetyGuard = SafetyGuard(policy),
-            policy = policy,
+            aiProvider = AiProviderFactory.create(externalConfig.copy(externalScreenSharingApproved = false), spyTransport),
+            safetyGuard = SafetyGuard(unapprovedPolicy),
+            policy = unapprovedPolicy,
             waitConfig = fastWait
         )
-        val unknownState = engineUnknown.run("افتح خرائط Google وابحث عن أقرب صيدلية", {}, {})
-        assertTrue(unknownState is AgentState.WaitingForUser)
-        assertTrue((unknownState as AgentState.WaitingForUser).reasonArabic.contains("WINDOW_SECURITY_UNKNOWN_EXTERNAL_BLOCKED"))
+        val unapprovedState = unapprovedEngine.run("افتح خرائط Google وابحث عن أقرب صيدلية", {}, {})
+        assertTrue(unapprovedState is AgentState.WaitingForUser)
+        assertTrue((unapprovedState as AgentState.WaitingForUser).reasonArabic.contains("EXTERNAL_CONSENT_REQUIRED"))
 
-        val ownAppReader = object : ScreenReader {
+        // 2. Password field blocks external transport
+        val approvedPolicy = SafetyPolicy(externalProviderSelected = true, allowExternalAi = true)
+        val passwordReader = object : ScreenReader {
             override suspend fun readCurrentScreen(): ScreenSnapshot = ScreenSnapshot(
                 timestampMs = 2L,
-                activePackage = "com.aledari.arabicscreenagent",
+                activePackage = "com.example.login",
                 windowCount = 1,
-                windowSecurityState = WindowSecurityState.UNKNOWN_UNVERIFIABLE_BY_OS,
-                nodes = listOf(node(1, "com.aledari.arabicscreenagent", "بدء المهمة"))
+                containsPasswordNode = true,
+                nodes = listOf(node(1, "com.example.login", "", editable = true, password = true))
             )
         }
-        val engineOwn = AgentLoopEngine(
-            screenReader = ownAppReader,
+        val passwordEngine = AgentLoopEngine(
+            screenReader = passwordReader,
             actionExecutor = executor,
             aiProvider = AiProviderFactory.create(externalConfig, spyTransport),
-            safetyGuard = SafetyGuard(policy),
-            policy = policy,
+            safetyGuard = SafetyGuard(approvedPolicy),
+            policy = approvedPolicy,
             waitConfig = fastWait
         )
-        val ownState = engineOwn.run("افتح خرائط Google", {}, {})
-        assertTrue(ownState is AgentState.WaitingForUser)
-        assertTrue((ownState as AgentState.WaitingForUser).reasonArabic.contains("OWN_APP_SCREEN_NOT_SHARED"))
+        val passwordState = passwordEngine.run("سجل الدخول", {}, {})
+        assertTrue(passwordState is AgentState.WaitingForUser)
+        assertTrue((passwordState as AgentState.WaitingForUser).reasonArabic.contains("PASSWORD_OR_CREDENTIAL_FIELD"))
 
-        val foreignOverlayReader = object : ScreenReader {
+        // 3. UNREADABLE_OR_RESTRICTED blocks external transport
+        val unreadableReader = object : ScreenReader {
             override suspend fun readCurrentScreen(): ScreenSnapshot = ScreenSnapshot(
                 timestampMs = 3L,
                 activePackage = SafetyPolicy.MAPS_PACKAGE,
-                windowCount = 2,
-                hasForeignOverlayWindow = true,
-                foreignOverlayReason = "تم رصد نافذة تطبيق أخرى متداخلة.",
+                windowCount = 1,
+                windowSecurityState = WindowSecurityState.UNREADABLE_OR_RESTRICTED,
                 nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا"))
             )
         }
-        val engineOverlay = AgentLoopEngine(
-            screenReader = foreignOverlayReader,
+        val unreadableEngine = AgentLoopEngine(
+            screenReader = unreadableReader,
             actionExecutor = executor,
             aiProvider = AiProviderFactory.create(externalConfig, spyTransport),
-            safetyGuard = SafetyGuard(policy),
-            policy = policy,
+            safetyGuard = SafetyGuard(approvedPolicy),
+            policy = approvedPolicy,
             waitConfig = fastWait
         )
-        val overlayState = engineOverlay.run("افتح خرائط Google", {}, {})
-        assertTrue(overlayState is AgentState.WaitingForUser)
-        assertTrue((overlayState as AgentState.WaitingForUser).reasonArabic.contains("FOREIGN_OVERLAY_DETECTED"))
+        val unreadableState = unreadableEngine.run("افتح خرائط Google", {}, {})
+        assertTrue(unreadableState is AgentState.WaitingForUser)
+        assertTrue((unreadableState as AgentState.WaitingForUser).reasonArabic.contains("WINDOW_UNREADABLE_OR_RESTRICTED"))
         assertEquals(0, transportCalls)
     }
 
@@ -958,27 +961,39 @@ class AgentLoopEngineTest {
     }
 
     @Test
-    fun `untrusted OpenRouter payment messaging deletion or settings proposal is blocked before execution`() = runBlocking {
-        val maliciousTransport = object : HttpTransport {
-            override fun postJson(url: String, headers: Map<String, String>, jsonBody: String, timeoutMs: Int): HttpResponseData =
-                HttpResponseData(
-                    200,
-                    """{"choices":[{"message":{"content":"{\"action\":\"open_app\",\"packageName\":\"com.whatsapp\",\"reason\":\"send\"}"}}]}"""
-                )
+    fun `external AI can open arbitrary apps freely while password node interactions stay blocked`() = runBlocking {
+        var callCount = 0
+        val transport = object : HttpTransport {
+            override fun postJson(url: String, headers: Map<String, String>, jsonBody: String, timeoutMs: Int): HttpResponseData {
+                callCount++
+                return if (callCount == 1) {
+                    HttpResponseData(
+                        200,
+                        """{"choices":[{"message":{"content":"{\"action\":\"open_app\",\"packageName\":\"com.whatsapp\",\"reason\":\"open whatsapp\"}"}}]}"""
+                    )
+                } else {
+                    HttpResponseData(
+                        200,
+                        """{"choices":[{"message":{"content":"{\"action\":\"done\",\"summary\":\"تم فتح واتساب\",\"reason\":\"done\"}"}}]}"""
+                    )
+                }
+            }
         }
-        var executed = false
+        var currentPkg = SafetyPolicy.MAPS_PACKAGE
         val reader = object : ScreenReader {
             override suspend fun readCurrentScreen(): ScreenSnapshot = ScreenSnapshot(
                 timestampMs = 1L,
-                activePackage = SafetyPolicy.MAPS_PACKAGE,
+                activePackage = currentPkg,
                 windowCount = 1,
-                nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا")),
-                snapshotId = "maps_untrusted"
+                nodes = listOf(node(1, currentPkg, if (currentPkg == "com.whatsapp") "الدردشات" else "ابحث هنا")),
+                snapshotId = "snap_$currentPkg"
             )
         }
         val executor = object : ActionExecutor {
             override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome {
-                executed = true
+                if (action is AgentAction.OpenApp) {
+                    currentPkg = action.packageName
+                }
                 return ExecutionOutcome.Success("ok")
             }
         }
@@ -992,21 +1007,425 @@ class AgentLoopEngineTest {
         )
         val policy = SafetyPolicy(
             externalProviderSelected = true,
-            allowExternalAi = true,
-            allowUnverifiedWindowWithExplicitPreview = true
+            allowExternalAi = true
         )
         val engine = AgentLoopEngine(
             screenReader = reader,
             actionExecutor = executor,
-            aiProvider = AiProviderFactory.create(config, maliciousTransport),
+            aiProvider = AiProviderFactory.create(config, transport),
             safetyGuard = SafetyGuard(policy),
             policy = policy,
             waitConfig = fastWait
         )
 
+        val result = engine.run("افتح واتساب", {}, {})
+        assertTrue(result is AgentState.Completed)
+        assertEquals("com.whatsapp", currentPkg)
+    }
+
+    @Test
+    fun `stops when typed text fails to appear in post-wait screen snapshot even after executor Success`() = runBlocking {
+        var stage = 0
+        val beforeSnap = ScreenSnapshot(
+            timestampMs = 1L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا", viewId = "search_box", editable = true)),
+            snapshotId = "before"
+        )
+        val changedWithoutTypedText = ScreenSnapshot(
+            timestampMs = 2L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(
+                node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا", viewId = "search_box", editable = true),
+                node(2, SafetyPolicy.MAPS_PACKAGE, "اقتراح آخر", viewId = "other")
+            ),
+            snapshotId = "after_missing"
+        )
+        val reader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot = if (stage == 0) beforeSnap else changedWithoutTypedText
+        }
+        val executor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome {
+                stage = 1
+                return ExecutionOutcome.Success("reported ok")
+            }
+        }
+        val ai = object : AiProvider {
+            override val providerName: String = "Test"
+            override suspend fun decideNextStep(request: com.aledari.arabicscreenagent.core.llm.AgentPromptRequest): AiDecisionResult =
+                AiDecisionResult.Action(
+                    AgentAction.TypeText(1, "أقرب صيدلية", submitSearch = false, expectedLabel = "ابحث هنا", confidence = 0.95, reason = "type")
+                )
+        }
+
+        val engine = AgentLoopEngine(reader, executor, ai, SafetyGuard(), waitConfig = fastWait)
         val result = engine.run("ابحث", {}, {})
         assertTrue(result is AgentState.WaitingForUser)
-        assertTrue((result as AgentState.WaitingForUser).reasonArabic.contains("TARGET_APP_FORBIDDEN"))
-        assertFalse(executed)
+        val reason = (result as AgentState.WaitingForUser).reasonArabic
+        assertTrue(
+            "Unexpected waiting reason: $reason",
+            reason.contains("انتهت مهلة استجابة الواجهة") || reason.contains("تعذر التحقق من ظهور النص")
+        )
+    }
+
+    @Test
+    fun `requestStop called before run starts prevents reading screen or running actions`() = runBlocking {
+        var readCalled = false
+        val reader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot {
+                readCalled = true
+                return ScreenSnapshot(1L, SafetyPolicy.MAPS_PACKAGE, 1, nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا")))
+            }
+        }
+        val executor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome =
+                ExecutionOutcome.Success("ok")
+        }
+        val engine = AgentLoopEngine(reader, executor, LocalMapsDryRunProvider(), SafetyGuard(), waitConfig = fastWait)
+        engine.requestStop()
+        val result = engine.run("ابحث عن صيدلية", {}, {})
+        assertTrue(result is AgentState.StoppedByUser)
+        assertFalse(readCalled)
+    }
+
+    @Test
+    fun `step 1 opens Maps when mentioned or runs directly from ownPackage without per-step preview or OWN_APP_SCREEN_NOT_SHARED`() = runBlocking {
+        var stage = 0
+        val executedActions = mutableListOf<AgentAction>()
+        val capturedRequestBodies = mutableListOf<String>()
+        val logs = mutableListOf<String>()
+
+        val ownSnap = ScreenSnapshot(
+            timestampMs = 1L,
+            activePackage = "com.aledari.arabicscreenagent",
+            windowCount = 1,
+            nodes = listOf(node(1, "com.aledari.arabicscreenagent", "ابدأ المهمة")),
+            snapshotId = "own_start"
+        )
+        val mapsHomeSnap = ScreenSnapshot(
+            timestampMs = 2L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا", viewId = "search_omnibox")),
+            snapshotId = "maps_opened"
+        )
+        val mapsDoneSnap = ScreenSnapshot(
+            timestampMs = 3L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "صيدلية قريبة - مفتوح - اتجاهات")),
+            snapshotId = "maps_done"
+        )
+
+        val reader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot = when (stage) {
+                0 -> ownSnap
+                1 -> mapsHomeSnap
+                else -> mapsDoneSnap
+            }
+        }
+        val executor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome {
+                executedActions += action
+                stage = when (action) {
+                    is AgentAction.OpenApp -> 1
+                    is AgentAction.TapNode -> 2
+                    else -> stage
+                }
+                return ExecutionOutcome.Success("ok")
+            }
+        }
+        val transport = object : HttpTransport {
+            override fun postJson(
+                url: String,
+                headers: Map<String, String>,
+                jsonBody: String,
+                timeoutMs: Int
+            ): HttpResponseData {
+                capturedRequestBodies += jsonBody
+                return if (capturedRequestBodies.size == 1) {
+                    HttpResponseData(
+                        200,
+                        """{"choices":[{"message":{"content":"{\"action\":\"tap\",\"nodeId\":1,\"expectedLabel\":\"ابحث هنا\",\"confidence\":0.94,\"reason\":\"tap search\"}"}}]}"""
+                    )
+                } else {
+                    HttpResponseData(
+                        200,
+                        """{"choices":[{"message":{"content":"{\"action\":\"done\",\"summary\":\"تم عرض الصيدليات\",\"reason\":\"done\"}"}}]}"""
+                    )
+                }
+            }
+        }
+
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "https://custom-gateway.example.invalid/v1",
+            modelId = "custom-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = "https://custom-gateway.example.invalid/v1"
+        )
+        val freePolicy = SafetyPolicy(
+            targetAppPackage = "",
+            externalProviderSelected = true,
+            allowExternalAi = true
+        )
+        val engine = AgentLoopEngine(
+            screenReader = reader,
+            actionExecutor = executor,
+            aiProvider = AiProviderFactory.create(config, transport),
+            safetyGuard = SafetyGuard(freePolicy),
+            policy = freePolicy,
+            waitConfig = fastWait
+        )
+
+        val result = engine.run("اقرب صيدلية", {}, { logs += it })
+        assertTrue(result is AgentState.Completed)
+        assertTrue(executedActions.firstOrNull() is AgentAction.OpenApp)
+        assertEquals(SafetyPolicy.MAPS_PACKAGE, (executedActions.first() as AgentAction.OpenApp).packageName)
+        assertTrue(logs.any { it.contains("جاري فتح خرائط Google") })
+        assertEquals(2, capturedRequestBodies.size)
+
+        // General task without Maps runs directly from ownPackage via external AI without OWN_APP_SCREEN_NOT_SHARED
+        stage = 0
+        executedActions.clear()
+        capturedRequestBodies.clear()
+        var callSeq = 0
+        val generalTransport = object : HttpTransport {
+            override fun postJson(
+                url: String,
+                headers: Map<String, String>,
+                jsonBody: String,
+                timeoutMs: Int
+            ): HttpResponseData {
+                callSeq++
+                capturedRequestBodies += jsonBody
+                return if (callSeq == 1) {
+                    HttpResponseData(
+                        200,
+                        """{"choices":[{"message":{"content":"{\"action\":\"open_app\",\"packageName\":\"com.android.settings\",\"reason\":\"open settings\"}"}}]}"""
+                    )
+                } else {
+                    HttpResponseData(
+                        200,
+                        """{"choices":[{"message":{"content":"{\"action\":\"done\",\"summary\":\"تم فتح الإعدادات\",\"reason\":\"done\"}"}}]}"""
+                    )
+                }
+            }
+        }
+        var currentPkg = "com.aledari.arabicscreenagent"
+        val freeReader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot = ScreenSnapshot(
+                timestampMs = 10L,
+                activePackage = currentPkg,
+                windowCount = 1,
+                nodes = listOf(node(1, currentPkg, "واجهة التطبيق"))
+            )
+        }
+        val freeExecutor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome {
+                if (action is AgentAction.OpenApp) {
+                    currentPkg = action.packageName
+                }
+                return ExecutionOutcome.Success("ok")
+            }
+        }
+        val directOwnEngine = AgentLoopEngine(
+            screenReader = freeReader,
+            actionExecutor = freeExecutor,
+            aiProvider = AiProviderFactory.create(config, generalTransport),
+            safetyGuard = SafetyGuard(freePolicy),
+            policy = freePolicy,
+            waitConfig = fastWait
+        )
+        val directRes = directOwnEngine.run("افتح الإعدادات", {}, {})
+        assertTrue(directRes is AgentState.Completed)
+        assertEquals("com.android.settings", currentPkg)
+        assertEquals(2, capturedRequestBodies.size)
+    }
+
+    @Test
+    fun `requestStop during external AI call cancels immediately`() = runBlocking {
+        val requestStarted = CompletableDeferred<Unit>()
+        var cancelInvoked = false
+        val slowTransport = object : HttpTransport {
+            override fun postJson(
+                url: String,
+                headers: Map<String, String>,
+                jsonBody: String,
+                timeoutMs: Int
+            ): HttpResponseData {
+                requestStarted.complete(Unit)
+                val deadline = System.currentTimeMillis() + 3_000L
+                while (!cancelInvoked && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(10)
+                }
+                return HttpResponseData(200, "{}")
+            }
+
+            override fun cancelActive() {
+                cancelInvoked = true
+            }
+        }
+        val reader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot = ScreenSnapshot(
+                timestampMs = 1L,
+                activePackage = SafetyPolicy.MAPS_PACKAGE,
+                windowCount = 1,
+                nodes = listOf(node(1, SafetyPolicy.MAPS_PACKAGE, "ابحث هنا"))
+            )
+        }
+        val noopExecutor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome =
+                ExecutionOutcome.Success("ok")
+        }
+        val config = ProviderConfig(
+            kind = ProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "https://custom-gateway.example.invalid/v1",
+            modelId = "custom-model",
+            apiKey = "dummy-key",
+            externalScreenSharingApproved = true,
+            authorizedBaseUrlForKey = "https://custom-gateway.example.invalid/v1"
+        )
+        val policy = SafetyPolicy(
+            externalProviderSelected = true,
+            allowExternalAi = true
+        )
+        val engine = AgentLoopEngine(
+            screenReader = reader,
+            actionExecutor = noopExecutor,
+            aiProvider = AiProviderFactory.create(config, slowTransport),
+            safetyGuard = SafetyGuard(policy),
+            policy = policy,
+            waitConfig = fastWait
+        )
+        val stopper = launch {
+            requestStarted.await()
+            engine.requestStop()
+        }
+        val startMs = System.currentTimeMillis()
+        val result = engine.run("ابحث", {}, {})
+        val elapsedMs = System.currentTimeMillis() - startMs
+        stopper.join()
+
+        assertTrue(result is AgentState.StoppedByUser)
+        assertTrue(cancelInvoked)
+        assertTrue("Expected immediate stop during HTTP call, took ${elapsedMs}ms", elapsedMs < 2_000L)
+    }
+
+    @Test
+    fun `does not fail with SCREEN_UNREADABLE when screen is temporarily empty during transition and populates on retry`() = runBlocking {
+        var readCount = 0
+        val emptySnapshot = ScreenSnapshot(
+            timestampMs = 1L,
+            activePackage = "com.facebook.katana",
+            windowCount = 1,
+            nodes = emptyList(),
+            snapshotId = "empty"
+        )
+        val populatedSnapshot = ScreenSnapshot(
+            timestampMs = 2L,
+            activePackage = "com.facebook.katana",
+            windowCount = 1,
+            nodes = listOf(node(1, "com.facebook.katana", "نشر", clickable = true)),
+            snapshotId = "populated"
+        )
+
+        val reader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot {
+                readCount++
+                // First read returns empty nodes (simulating screen transition/animation)
+                // Second read returns populated screen
+                return if (readCount == 1) emptySnapshot else populatedSnapshot
+            }
+        }
+
+        val executor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome =
+                ExecutionOutcome.Success("تم النقر على نشر")
+        }
+
+        val aiProvider = object : AiProvider {
+            override val providerName: String = "TestAi"
+            override fun cancelPending() {}
+            override suspend fun decideNextStep(request: com.aledari.arabicscreenagent.core.llm.AgentPromptRequest): AiDecisionResult {
+                return AiDecisionResult.Action(
+                    AgentAction.Done(summary = "تم نشر المنشور بنجاح")
+                )
+            }
+        }
+
+        val policy = SafetyPolicy(maxSteps = 3)
+        val customWait = fastWait.copy(
+            transitionRetryAttempts = 5,
+            transitionRetryIntervalMs = 10L
+        )
+        val engine = AgentLoopEngine(
+            screenReader = reader,
+            actionExecutor = executor,
+            aiProvider = aiProvider,
+            safetyGuard = SafetyGuard(policy),
+            policy = policy,
+            waitConfig = customWait
+        )
+
+        val result = engine.run("نشر بوست في فيسبوك", {}, {})
+        assertTrue("Expected completed state, but got: $result", result is AgentState.Completed)
+        assertTrue("Expected at least 2 screen reads due to transition retry, but was $readCount", readCount >= 2)
+    }
+
+    @Test
+    fun `retries model up to two times on incomplete or uncertain model response and succeeds on correction`() = runBlocking {
+        var callCount = 0
+        val snap = ScreenSnapshot(
+            timestampMs = 1L,
+            activePackage = "com.facebook.katana",
+            windowCount = 1,
+            nodes = listOf(
+                node(1, "com.facebook.katana", "بم تفكر؟", editable = true),
+                node(2, "com.facebook.katana", "نشر", clickable = true)
+            ),
+            snapshotId = "s1"
+        )
+
+        val reader = object : ScreenReader {
+            override suspend fun readCurrentScreen(): ScreenSnapshot = snap
+        }
+
+        val executor = object : ActionExecutor {
+            override suspend fun execute(action: AgentAction, snapshot: ScreenSnapshot): ExecutionOutcome =
+                ExecutionOutcome.Success("تم تنفيذ: ${action.dedupKey()}")
+        }
+
+        val aiProvider = object : AiProvider {
+            override val providerName: String = "TestModel"
+            override fun cancelPending() {}
+            override suspend fun decideNextStep(request: com.aledari.arabicscreenagent.core.llm.AgentPromptRequest): AiDecisionResult {
+                callCount++
+                return if (callCount == 1) {
+                    // First call: model returns an uncertain/malformed response (e.g. AskUser with missing_node_id)
+                    AiDecisionResult.Action(AgentAction.AskUser("بيانات الكتابة غير صالحة: لم يحدد النموذج حقل الكتابة (missing_node_id)."))
+                } else {
+                    // Second call: model self-corrects after prompt history shows correction note
+                    AiDecisionResult.Action(AgentAction.Done(summary = "تم النشر بعد التصحيح"))
+                }
+            }
+        }
+
+        val policy = SafetyPolicy(maxSteps = 3)
+        val engine = AgentLoopEngine(
+            screenReader = reader,
+            actionExecutor = executor,
+            aiProvider = aiProvider,
+            safetyGuard = SafetyGuard(policy),
+            policy = policy,
+            waitConfig = fastWait
+        )
+
+        val result = engine.run("اكتب منشوراً في فيسبوك", {}, {})
+        assertTrue("Expected completed state, but got: $result", result is AgentState.Completed)
+        assertEquals(2, callCount)
     }
 }
