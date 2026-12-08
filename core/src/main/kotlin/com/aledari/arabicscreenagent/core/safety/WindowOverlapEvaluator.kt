@@ -51,16 +51,20 @@ object WindowOverlapEvaluator {
         ownOverlayAttached: Boolean,
         displayWidthPx: Int,
         displayHeightPx: Int,
-        windows: List<ObservedWindow>
+        windows: List<ObservedWindow>,
+        windowListReadable: Boolean = true
     ): WindowOverlapEvaluation {
         var ownStopOverlayDetected = false
         var hasForeignOverlay = false
         var foreignReason = ""
-        var hasUnreadable = !activeRootPresent
+        var hasUnreadable = !activeRootPresent || !windowListReadable || windows.isEmpty()
 
         for (window in windows) {
             when (window.type) {
                 ObservedWindowType.ACCESSIBILITY_OVERLAY -> {
+                    if (!window.hasRootNode) {
+                        hasUnreadable = true
+                    }
                     val isOurOverlay = ownOverlayAttached &&
                         window.matchesOwnStopOverlay &&
                         !ownStopOverlayDetected
@@ -110,6 +114,9 @@ object WindowOverlapEvaluator {
                 }
 
                 ObservedWindowType.OTHER -> {
+                    if (!window.hasRootNode) {
+                        hasUnreadable = true
+                    }
                     if (!window.isActive && window.bounds.isValid() &&
                         !isThinSystemEdgeBar(window.bounds, displayWidthPx, displayHeightPx) &&
                         !hasForeignOverlay

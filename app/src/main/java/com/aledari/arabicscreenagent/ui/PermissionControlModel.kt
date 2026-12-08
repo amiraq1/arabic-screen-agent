@@ -1,5 +1,7 @@
 package com.aledari.arabicscreenagent.ui
 
+import androidx.annotation.StringRes
+import com.aledari.arabicscreenagent.R
 import com.aledari.arabicscreenagent.core.llm.ProviderKind
 
 /**
@@ -23,7 +25,7 @@ data class RuntimePermissionRecord(
 
 data class InternetPolicySummary(
     val badgeText: String,
-    val statusText: String,
+    @StringRes val statusTextRes: Int,
     val isActiveExternal: Boolean
 )
 
@@ -117,17 +119,17 @@ object PermissionStatusResolver {
     ): InternetPolicySummary = when {
         kind == ProviderKind.LOCAL_DRY_RUN -> InternetPolicySummary(
             badgeText = "معطّل محلياً",
-            statusText = "صلاحية INTERNET ممنوحة وقت التثبيت في Android، لكنها مقفولة برمجياً لأن التطبيق يعمل الآن بالوضع المحلي التجريبي ولا يرسل أي بيانات للإنترنت.",
+            statusTextRes = R.string.internet_policy_local_status,
             isActiveExternal = false
         )
         !externalScreenSharingApproved -> InternetPolicySummary(
             badgeText = "مقفل دون موافقة",
-            statusText = "تم اختيار مزود خارجي، لكن خيار الإرسال الخارجي غير مفعل في الإعدادات؛ لذا تبقى اتصالات الشبكة ممنوعة.",
+            statusTextRes = R.string.internet_policy_external_disabled_status,
             isActiveExternal = false
         )
         else -> InternetPolicySummary(
             badgeText = "مفعّل (يمكن الإلغاء)",
-            statusText = "الاتصال الخارجي مفعّل بموافقتك داخل خرائط Google دون مراجعة قبل كل خطوة؛ ويمكنك إلغاء الموافقة في أي وقت لإيقاف الإرسال فوراً.",
+            statusTextRes = R.string.internet_policy_external_active_status,
             isActiveExternal = true
         )
     }
@@ -135,13 +137,17 @@ object PermissionStatusResolver {
 
 object PermissionCatalog {
 
-    val accessibilitySpec = PermissionRationaleSpec(
+    fun accessibilitySpec(
+        explanationArabic: String,
+        riskArabic: String,
+        currentUsageGuaranteeArabic: String
+    ) = PermissionRationaleSpec(
         id = "accessibility",
         titleArabic = "خدمة إمكانية الوصول (AccessibilityService)",
         androidPermissionLabel = "BIND_ACCESSIBILITY_SERVICE • إعدادات الوصول الخاصة",
-        explanationArabic = "تسمح للمساعد بقراءة عناصر النصوص الظاهرة على الشاشة وتنفيذ النقر والكتابة والتمرير داخل خرائط Google، وإظهار زر الإيقاف الفوري العائم.",
-        riskArabic = "تتيح قراءة النصوص وتنفيذ التفاعلات على الشاشة؛ وقد يتطلب Android 16/HyperOS فك «الإعدادات المقيدة» من معلومات التطبيق لأن التثبيت تم بصيغة APK.",
-        currentUsageGuaranteeArabic = "تصوير الشاشة معطّل عمداً (canTakeScreenshot=false)، وتحظر القراءة واللمس تلقائياً في شاشات الدفع وكلمات المرور والحقول الحساسة وخارج خرائط Google."
+        explanationArabic = explanationArabic,
+        riskArabic = riskArabic,
+        currentUsageGuaranteeArabic = currentUsageGuaranteeArabic
     )
 
     val notificationsSpec = PermissionRationaleSpec(

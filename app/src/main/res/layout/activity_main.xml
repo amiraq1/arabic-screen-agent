@@ -172,7 +172,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingMultiplier="1.25"
-                        android:text="يلزم تفعيل الخدمة لقراءة نصوص الشاشة داخل خرائط Google دون تصوير شاشة."
+                        android:text="@string/accessibility_alert_body"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="@color/md_theme_onSurfaceVariant" />
 
@@ -224,7 +224,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:lineSpacingMultiplier="1.25"
-                        android:text="الإرسال الخارجي مفعّل بموافقتك داخل خرائط Google (FLAG_SECURE غير قابل للتحقق). يمكنك إلغاء الموافقة في أي وقت."
+                        android:text="@string/external_consent_bar_note"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="@color/status_on_warning_container" />
 
@@ -235,7 +235,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:minHeight="48dp"
-                        android:text="إلغاء الموافقة وإيقاف الإرسال"
+                        android:text="@string/external_consent_revoke_button"
                         android:textColor="@color/stop_button_bg"
                         app:cornerRadius="14dp"
                         app:strokeColor="@color/stop_button_bg" />
@@ -319,7 +319,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingMultiplier="1.25"
-                    android:text="مساعد نصي بالعربية بدون تصوير شاشة، محصور حالياً داخل خرائط &#x2066;Google&#x2069;."
+                    android:text="@string/app_intro"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="@color/md_theme_onSurfaceVariant" />
 
@@ -490,7 +490,7 @@
                             android:backgroundTint="@color/status_neutral_container"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="4dp"
-                            android:text="وضع التشغيل: حر مع حماية فورية"
+                            android:text="@string/task_scope_status"
                             android:textAppearance="?attr/textAppearanceLabelSmall"
                             android:textColor="@color/status_on_neutral_container" />
 
@@ -585,7 +585,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:background="@null"
-                    android:hint="اكتب أمرك بالعربية لخرائط Google..."
+                    android:hint="@string/task_prompt_hint"
                     android:imeOptions="actionSend"
                     android:importantForAutofill="no"
                     android:inputType="textMultiLine|textCapSentences"
@@ -604,7 +604,7 @@
                     android:layout_height="48dp"
                     android:layout_marginStart="4dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/cd_mic_button"
+                    android:contentDescription="@string/cd_mic_start_button"
                     android:src="@drawable/ic_mic"
                     android:visibility="gone"
                     app:tint="@color/md_theme_onSurfaceVariant" />
@@ -651,7 +651,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="8dp"
                 android:minHeight="48dp"
-                android:text="إلغاء الموافقة وإيقاف الإرسال"
+                android:text="@string/external_consent_revoke_button"
                 android:textColor="@color/status_warning_accent"
                 android:visibility="gone"
                 app:cornerRadius="24dp"

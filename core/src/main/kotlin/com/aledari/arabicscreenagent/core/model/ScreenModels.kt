@@ -1,6 +1,8 @@
 package com.aledari.arabicscreenagent.core.model
 
 import kotlinx.serialization.Serializable
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import kotlin.math.abs
 
 /** Screen coordinates for an accessibility node in physical display pixels. */
@@ -87,21 +89,63 @@ data class ScreenSnapshot(
     val containsPasswordNode: Boolean = false,
     val containsSensitiveDataFlag: Boolean = false,
     val nodes: List<ScreenNode>,
-    val snapshotId: String = "${timestampMs}_${activePackage.hashCode()}_${nodes.size}"
+    val snapshotId: String = "${timestampMs}_${activePackage.hashCode()}_${nodes.size}",
+    /** False when the bounded accessibility traversal could not inspect the complete security scan scope. */
+    val securityScanComplete: Boolean = true
 ) {
     fun findNode(nodeId: Int): ScreenNode? = nodes.firstOrNull { it.nodeId == nodeId }
 
     /**
-     * Deterministic structural signature used to detect stale UI and action loops
-     * without storing raw user text long-term. Excludes our own stop overlay state.
+     * Cryptographic structural fingerprint used to detect stale UI before actions and external sends.
+     * It covers every extracted node and security flag without storing raw text in the fingerprint.
      */
     fun signature(): String {
-        val summary = nodes.take(30).joinToString("|") { node ->
-            "${node.nodeId}:${node.className.substringAfterLast('.')}:${node.viewId}:" +
-                "${node.text.take(24)}:${node.contentDescription.take(24)}:" +
-                "${node.isClickable}:${node.isEditable}:" +
-                "${node.bounds.left},${node.bounds.top},${node.bounds.right},${node.bounds.bottom}"
+        val canonical = buildString {
+            fun field(value: String) {
+                append(value.length).append(':').append(value).append(';')
+            }
+
+            fun number(value: Int) {
+                append(value).append(';')
+            }
+
+            fun flag(value: Boolean) {
+                append(if (value) '1' else '0').append(';')
+            }
+
+            field(activePackage)
+            number(windowCount)
+            field(windowSecurityState.name)
+            flag(hasForeignOverlayWindow)
+            field(foreignOverlayReason)
+            flag(hasUnreadableWindow)
+            flag(ownStopOverlayDetected)
+            flag(containsPasswordNode)
+            flag(containsSensitiveDataFlag)
+            flag(securityScanComplete)
+            nodes.forEach { node ->
+                number(node.nodeId)
+                field(node.packageName)
+                field(node.className)
+                field(node.viewId)
+                field(node.text)
+                field(node.contentDescription)
+                field(node.hintText)
+                flag(node.isClickable)
+                flag(node.isEditable)
+                flag(node.isScrollable)
+                flag(node.isFocused)
+                flag(node.isPassword)
+                flag(node.isSensitive)
+                flag(node.isSensitiveInputType)
+                number(node.bounds.left)
+                number(node.bounds.top)
+                number(node.bounds.right)
+                number(node.bounds.bottom)
+            }
         }
-        return "$activePackage#$windowCount#${nodes.size}#${windowSecurityState.name}#$hasForeignOverlayWindow#${summary.hashCode()}"
+        return MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
     }
 }

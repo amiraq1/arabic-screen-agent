@@ -12,6 +12,7 @@ import com.aledari.arabicscreenagent.core.safety.SafetyPolicy
 import com.aledari.arabicscreenagent.service.AgentForegroundService
 import com.aledari.arabicscreenagent.storage.SecureProviderStore
 import com.aledari.arabicscreenagent.storage.SessionConsentStore
+import com.aledari.arabicscreenagent.voice.VoiceCommandProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ object AgentRuntime {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stateLock = Any()
+    private val stopLatch = RuntimeStopLatch()
 
     @Volatile
     private var serviceRef: AgentAccessibilityService? = null
@@ -54,7 +56,8 @@ object AgentRuntime {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
-    fun isStopRequested(): Boolean = activeSession?.engine?.isStopRequested() == true
+    fun isStopRequested(): Boolean =
+        stopLatch.isRequested() || activeSession?.engine?.isStopRequested() == true
 
     fun attachService(service: AgentAccessibilityService) {
         serviceRef = service
@@ -69,7 +72,7 @@ object AgentRuntime {
             val active = activeSession
             if (active != null && active.job.isActive) {
                 sessionToStop = active
-                activeSession = null
+                stopSessionLocked(active)
             } else {
                 sessionToStop = null
             }
@@ -78,8 +81,6 @@ object AgentRuntime {
         }
 
         if (sessionToStop != null) {
-            sessionToStop.engine.requestStop()
-            sessionToStop.job.cancel()
             val lostPermState = AgentState.WaitingForUser(
                 reasonArabic = "فُقدت صلاحية خدمة إمكانية الوصول",
                 detailArabic = "تم فصل خدمة إمكانية الوصول أثناء التنفيذ؛ أُوقفت المهمة فوراً لحمايتك."
@@ -101,15 +102,13 @@ object AgentRuntime {
             val sessionToStop = synchronized(stateLock) {
                 val active = activeSession
                 if (active != null && active.job.isActive && active.usesExternalAi) {
-                    activeSession = null
+                    stopSessionLocked(active, revokeExternalConsent = true)
                     active
                 } else {
                     null
                 }
             }
             if (sessionToStop != null) {
-                sessionToStop.engine.revokeExternalConsentAndStop()
-                sessionToStop.job.cancel()
                 val revokedState = AgentState.WaitingForUser(
                     reasonArabic = "تم إلغاء موافقة الإرسال الخارجي",
                     detailArabic = "أُوقف الإرسال الخارجي والمهمة فوراً؛ يمكنك المتابعة بالوضع المحلي."
@@ -133,15 +132,13 @@ object AgentRuntime {
         val sessionToStop = synchronized(stateLock) {
             val active = activeSession
             if (active != null && active.job.isActive && active.usesExternalAi) {
-                activeSession = null
+                stopSessionLocked(active, revokeExternalConsent = true)
                 active
             } else {
                 null
             }
         }
         if (sessionToStop != null) {
-            sessionToStop.engine.revokeExternalConsentAndStop()
-            sessionToStop.job.cancel()
             val revokedState = AgentState.WaitingForUser(
                 reasonArabic = "تم إلغاء موافقة الإرسال الخارجي",
                 detailArabic = "أُوقف الإرسال الخارجي والمهمة فوراً بناءً على طلبك؛ يمكنك إعادة التفعيل من الإعدادات أو استخدام الوضع المحلي."
@@ -154,26 +151,28 @@ object AgentRuntime {
         }
     }
 
-    fun reportVoiceRecognitionSuccess(transcript: String) {
-        appendLog("الأمر الصوتي المفهوم: $transcript")
+    fun reportVoiceRecognitionSuccess() {
+        appendLog(VoiceCommandProcessor.safeRecognitionLogEntry())
     }
 
-    fun reportVoiceFailure(reasonArabic: String) {
-        appendLog("تعذر الأمر الصوتي: $reasonArabic")
+    fun reportVoiceFailure() {
+        val safeReason = VoiceCommandProcessor.GENERIC_FAILURE_MESSAGE
+        appendLog(safeReason)
         if (!isTaskRunning()) {
             _agentState.value = AgentState.WaitingForUser(
                 reasonArabic = "تعذر تنفيذ الأمر الصوتي",
-                detailArabic = reasonArabic
+                detailArabic = safeReason
             )
         }
     }
 
-    fun reportUnsupportedLocalTask(explanationArabic: String) {
-        appendLog(explanationArabic)
+    fun reportUnsupportedLocalTask(@Suppress("UNUSED_PARAMETER") explanationArabic: String) {
+        val safeExplanation = "تعذر تنفيذ المهمة في الوضع المحلي؛ يرجى مراجعة التطبيق الظاهر والمحاولة يدوياً."
+        appendLog(safeExplanation)
         if (!isTaskRunning()) {
             _agentState.value = AgentState.WaitingForUser(
                 reasonArabic = "المهمة غير مدعومة بالتنفيذ المحلي",
-                detailArabic = explanationArabic
+                detailArabic = safeExplanation
             )
         }
     }
@@ -211,7 +210,17 @@ object AgentRuntime {
         val engine = AgentLoopEngine(
             screenReader = service,
             actionExecutor = service,
-            aiProvider = AiProviderFactory.create(config) { externalConsentActive.get() },
+            aiProvider = AiProviderFactory.create(
+                config = config,
+                isConsentActive = { externalConsentActive.get() },
+                readCurrentScreen = {
+                    if (serviceRef === service && _serviceConnected.value) {
+                        service.readCurrentScreen()
+                    } else {
+                        null
+                    }
+                }
+            ),
             safetyGuard = SafetyGuard(policy),
             policy = policy,
             hasRequiredPermission = { serviceRef != null && _serviceConnected.value },
@@ -249,6 +258,7 @@ object AgentRuntime {
                     }
                 }
                 session = RunSession(job = job, engine = engine, usesExternalAi = externalApproved)
+                stopLatch.resetForNewRun()
                 activeSession = session
                 true
             }
@@ -271,16 +281,32 @@ object AgentRuntime {
     }
 
     fun requestStop() {
-        val sessionToStop = synchronized(stateLock) {
+        synchronized(stateLock) {
             val active = activeSession
-            activeSession = null
-            active
+            if (active != null) {
+                stopSessionLocked(active)
+            } else {
+                stopLatch.requestStop()
+            }
         }
-        sessionToStop?.engine?.requestStop()
-        sessionToStop?.job?.cancel()
         _agentState.value = AgentState.StoppedByUser
         serviceRef?.renderOverlayState(AgentState.StoppedByUser)
         appendLog("تم تفعيل الإيقاف الفوري.")
+    }
+
+    /** Must be called while holding [stateLock] to serialize stop against a new run. */
+    private fun stopSessionLocked(
+        session: RunSession,
+        revokeExternalConsent: Boolean = false
+    ) {
+        stopLatch.requestStop()
+        if (revokeExternalConsent) {
+            session.engine.revokeExternalConsentAndStop()
+        } else {
+            session.engine.requestStop()
+        }
+        session.job.cancel()
+        if (activeSession === session) activeSession = null
     }
 
     private fun appendLog(line: String) {

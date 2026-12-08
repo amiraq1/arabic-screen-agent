@@ -1,5 +1,6 @@
 package com.aledari.arabicscreenagent.ui
 
+import com.aledari.arabicscreenagent.R
 import com.aledari.arabicscreenagent.core.llm.ProviderKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -138,20 +139,21 @@ class PermissionControlModelTest {
             externalScreenSharingApproved = false
         )
         assertFalse(local.isActiveExternal)
-        assertTrue(local.statusText.contains("الوضع المحلي"))
+        assertEquals(R.string.internet_policy_local_status, local.statusTextRes)
 
         val remoteUnapproved = PermissionStatusResolver.resolveInternetSummary(
             kind = ProviderKind.OPENROUTER,
             externalScreenSharingApproved = false
         )
         assertFalse(remoteUnapproved.isActiveExternal)
+        assertEquals(R.string.internet_policy_external_disabled_status, remoteUnapproved.statusTextRes)
 
         val remoteApproved = PermissionStatusResolver.resolveInternetSummary(
             kind = ProviderKind.OPENROUTER,
             externalScreenSharingApproved = true
         )
         assertTrue(remoteApproved.isActiveExternal)
-        assertTrue(remoteApproved.statusText.contains("إلغاء الموافقة"))
+        assertEquals(R.string.internet_policy_external_active_status, remoteApproved.statusTextRes)
         assertTrue(remoteApproved.badgeText.contains("الإلغاء"))
     }
 }

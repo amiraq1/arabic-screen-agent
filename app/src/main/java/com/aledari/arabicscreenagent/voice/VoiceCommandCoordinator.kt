@@ -13,12 +13,21 @@ sealed class VoiceProcessResult {
  */
 object VoiceCommandProcessor {
 
+    const val GENERIC_FAILURE_MESSAGE =
+        "تعذر تنفيذ الأمر الصوتي؛ لم يُنفّذ أي إجراء. تحقق من الميكروفون أو خدمة التعرف ثم أعد المحاولة."
+
+    private val whitespaceRegex = Regex("""\s+""")
+
+    fun safeRecognitionLogEntry(): String = "تم التعرف على أمر صوتي؛ لم يُحفظ محتواه في السجل."
+
+    fun normalizeTranscript(raw: String?): String =
+        raw?.trim()?.replace(whitespaceRegex, " ").orEmpty()
+
+    fun firstUsableTranscript(matches: List<String>?): String =
+        matches?.firstOrNull { it.isNotBlank() }?.let(::normalizeTranscript).orEmpty()
+
     fun processRecognitionMatches(matches: List<String>?): VoiceProcessResult {
-        val candidate = matches
-            ?.firstOrNull { it.isNotBlank() }
-            ?.trim()
-            ?.replace(Regex("""\s+"""), " ")
-            .orEmpty()
+        val candidate = firstUsableTranscript(matches)
 
         if (candidate.isBlank()) {
             return VoiceProcessResult.Failure(
@@ -65,8 +74,16 @@ object VoiceCommandProcessor {
 class VoiceCommandCoordinator(
     private val displayRecognizedText: (String) -> Unit,
     private val startTaskDirect: (String) -> Unit,
-    private val reportFailure: (String) -> Unit
+    private val reportFailure: (String) -> Unit,
+    private val displayPartialTranscript: (String) -> Unit = {}
 ) {
+    /** Partial recognition is a preview only; it must never dispatch a task. */
+    fun handlePartialTranscript(rawTranscript: String): String {
+        val transcript = VoiceCommandProcessor.normalizeTranscript(rawTranscript)
+        if (transcript.isNotBlank()) displayPartialTranscript(transcript)
+        return transcript
+    }
+
     fun handleMatches(matches: List<String>?): VoiceProcessResult =
         dispatch(VoiceCommandProcessor.processRecognitionMatches(matches))
 
@@ -80,7 +97,7 @@ class VoiceCommandCoordinator(
                 startTaskDirect(result.transcript)
             }
             is VoiceProcessResult.Failure -> {
-                reportFailure(result.reasonArabic)
+                reportFailure(VoiceCommandProcessor.GENERIC_FAILURE_MESSAGE)
             }
         }
         return result

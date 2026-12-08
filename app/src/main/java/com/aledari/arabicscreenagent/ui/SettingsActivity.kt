@@ -27,6 +27,10 @@ import com.aledari.arabicscreenagent.core.llm.ProviderConnectionTester
 import com.aledari.arabicscreenagent.core.llm.ProviderDefaults
 import com.aledari.arabicscreenagent.core.llm.ProviderKind
 import com.aledari.arabicscreenagent.runtime.AgentRuntime
+import com.aledari.arabicscreenagent.storage.ActionAuditRecord
+import com.aledari.arabicscreenagent.storage.AuditActionType
+import com.aledari.arabicscreenagent.storage.AuditOutcome
+import com.aledari.arabicscreenagent.storage.EncryptedActionAuditLog
 import com.aledari.arabicscreenagent.storage.SecureProviderStore
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
@@ -36,7 +40,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -45,6 +54,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvConsentBadge: TextView
     private lateinit var tvSavedKeyStatus: TextView
     private lateinit var btnClearSavedKey: MaterialButton
+    private lateinit var tvActionAuditRecords: TextView
+    private lateinit var btnClearActionAudit: MaterialButton
+    private lateinit var actionAuditLog: EncryptedActionAuditLog
 
     private lateinit var cardProviderLocal: MaterialCardView
     private lateinit var cardProviderOpenRouter: MaterialCardView
@@ -109,6 +121,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         val store = SecureProviderStore(this)
+        actionAuditLog = EncryptedActionAuditLog(applicationContext)
         val current = store.load()
         savedApiKey = current.apiKey
         savedKeyAuthorizedBaseUrl = current.authorizedBaseUrlForKey
@@ -119,6 +132,9 @@ class SettingsActivity : AppCompatActivity() {
         tvConsentBadge = findViewById(R.id.tvConsentBadge)
         tvSavedKeyStatus = findViewById(R.id.tvSavedKeyStatus)
         btnClearSavedKey = findViewById(R.id.btnClearSavedKey)
+        tvActionAuditRecords = findViewById(R.id.tvActionAuditRecords)
+        btnClearActionAudit = findViewById(R.id.btnClearActionAudit)
+        btnClearActionAudit.isEnabled = false
 
         cardProviderLocal = findViewById(R.id.cardProviderLocal)
         cardProviderOpenRouter = findViewById(R.id.cardProviderOpenRouter)
@@ -215,11 +231,10 @@ class SettingsActivity : AppCompatActivity() {
             etApiKey.setText("")
             updateKeyDisplay()
             updatePolicyReadinessCard()
-            showFeedback(
-                success = true,
-                message = "سيتم حذف المفتاح المحفوظ عند الضغط على «حفظ الإعدادات»."
-            )
+            showFeedback(success = true, message = getString(R.string.settings_clear_key_confirmation))
         }
+
+        btnClearActionAudit.setOnClickListener { confirmClearActionAudit() }
 
         btnTestConnection.setOnClickListener {
             handleTestConnectionClick()
@@ -230,6 +245,81 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         updateUiState()
+        refreshActionAuditRecords()
+    }
+
+    private fun refreshActionAuditRecords() {
+        btnClearActionAudit.isEnabled = false
+        lifecycleScope.launch {
+            val records = withContext(Dispatchers.IO) { actionAuditLog.readRecords() }
+            if (!isFinishing && !isDestroyed) {
+                renderActionAuditRecords(records)
+                btnClearActionAudit.isEnabled = true
+            }
+        }
+    }
+
+    private fun renderActionAuditRecords(records: List<ActionAuditRecord>) {
+        if (records.isEmpty()) {
+            tvActionAuditRecords.text = getString(R.string.action_audit_empty)
+            return
+        }
+        val dateFormat = DateFormat.getDateTimeInstance(
+            DateFormat.SHORT,
+            DateFormat.SHORT,
+            Locale.getDefault()
+        )
+        tvActionAuditRecords.text = records.asReversed().joinToString("\n") { record ->
+            getString(
+                R.string.action_audit_entry_format,
+                dateFormat.format(Date(record.timestampEpochMs)),
+                getString(actionLabelResource(record.actionType)),
+                getString(outcomeLabelResource(record.outcome))
+            )
+        }
+    }
+
+    private fun actionLabelResource(actionType: AuditActionType): Int = when (actionType) {
+        AuditActionType.OPEN_APP -> R.string.action_audit_action_open_app
+        AuditActionType.TAP -> R.string.action_audit_action_tap
+        AuditActionType.TYPE_TEXT -> R.string.action_audit_action_type_text
+        AuditActionType.SCROLL -> R.string.action_audit_action_scroll
+        AuditActionType.NAVIGATE_BACK -> R.string.action_audit_action_back
+        AuditActionType.ASK_USER -> R.string.action_audit_action_ask_user
+        AuditActionType.DONE -> R.string.action_audit_action_done
+        AuditActionType.FAIL -> R.string.action_audit_action_fail
+    }
+
+    private fun outcomeLabelResource(outcome: AuditOutcome): Int = when (outcome) {
+        AuditOutcome.SUCCESS -> R.string.action_audit_outcome_success
+        AuditOutcome.FAILURE -> R.string.action_audit_outcome_failure
+        AuditOutcome.NEEDS_USER -> R.string.action_audit_outcome_needs_user
+        AuditOutcome.RETRYABLE_UI_CHANGE -> R.string.action_audit_outcome_retryable
+    }
+
+    private fun confirmClearActionAudit() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.action_audit_clear_title)
+            .setMessage(R.string.action_audit_clear_message)
+            .setNegativeButton(R.string.action_audit_cancel, null)
+            .setPositiveButton(R.string.action_audit_confirm_clear) { _, _ -> clearActionAuditRecords() }
+            .show()
+    }
+
+    private fun clearActionAuditRecords() {
+        btnClearActionAudit.isEnabled = false
+        lifecycleScope.launch {
+            val cleared = withContext(Dispatchers.IO) { actionAuditLog.clear() }
+            if (!isFinishing && !isDestroyed) {
+                if (cleared) {
+                    renderActionAuditRecords(emptyList())
+                    Toast.makeText(this@SettingsActivity, R.string.action_audit_cleared, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@SettingsActivity, R.string.action_audit_clear_failed, Toast.LENGTH_SHORT).show()
+                }
+                btnClearActionAudit.isEnabled = true
+            }
+        }
     }
 
     private fun selectProviderKind(nextKind: ProviderKind) {
@@ -316,14 +406,14 @@ class SettingsActivity : AppCompatActivity() {
             cbConsent.isChecked -> UiHelpers.styleBadge(
                 this,
                 tvConsentBadge,
-                "موافقة مفعّلة (بدون مراجعة كل خطوة)",
+                getString(R.string.settings_consent_enabled_badge),
                 R.color.status_warning_container,
                 R.color.status_on_warning_container
             )
             else -> UiHelpers.styleBadge(
                 this,
                 tvConsentBadge,
-                "معطّل افتراضياً",
+                getString(R.string.settings_consent_disabled_badge),
                 R.color.status_warning_container,
                 R.color.status_on_warning_container
             )
@@ -421,7 +511,10 @@ class SettingsActivity : AppCompatActivity() {
         tvPolicyReadinessTitle.text = readiness.statusBadgeArabic
         if (readiness.usableByPolicy) {
             tvPolicyReadinessTitle.setTextColor(ContextCompat.getColor(this, R.color.status_warning_accent))
-            tvPolicyReadinessDetail.text = readiness.statusDetailArabic
+            tvPolicyReadinessDetail.text = getString(
+                R.string.settings_external_ready_notice,
+                readiness.statusDetailArabic
+            )
         } else {
             tvPolicyReadinessTitle.setTextColor(ContextCompat.getColor(this, R.color.stop_button_bg))
             tvPolicyReadinessDetail.text =
@@ -667,18 +760,12 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showConsentRiskConfirmationDialog() {
         MaterialAlertDialogBuilder(this)
-            .setTitle("تأكيد تفعيل المزوّد الخارجي وتحذير الخصوصية")
-            .setMessage(
-                "قبل تفعيل هذا الخيار:\n" +
-                    "• قد تُرسل مهمتك ونصوص شاشة خرائط Google إلى المزوّد الخارجي المختار ومزوّد النموذج.\n" +
-                    "• لا يتيح أندرويد التأكد من FLAG_SECURE لنوافذ التطبيقات الأخرى بهذه الطريقة، لذا لا تُعد الشاشة آمنة تلقائياً.\n" +
-                    "• تنقية النصوص وموافقتك لا تضمنان خلو البيانات من أي معلومات خاصة.\n" +
-                    "• بعد الموافقة لن يُطلب منك مراجعة النص قبل كل خطوة، ويمكنك إلغاء الموافقة في أي وقت لإيقاف الإرسال فوراً."
-            )
-            .setPositiveButton("أفهم وأوافق على التفعيل") { _, _ ->
+            .setTitle(R.string.settings_consent_dialog_title)
+            .setMessage(R.string.settings_consent_dialog_message)
+            .setPositiveButton(R.string.settings_consent_dialog_positive) { _, _ ->
                 updateUiState()
             }
-            .setNegativeButton("إلغاء (الإبقاء معطلاً)") { _, _ ->
+            .setNegativeButton(R.string.settings_consent_dialog_negative) { _, _ ->
                 suppressConsentDialog = true
                 cbConsent.isChecked = false
                 suppressConsentDialog = false
@@ -710,11 +797,11 @@ class SettingsActivity : AppCompatActivity() {
 
             val msg = when {
                 updated.kind == ProviderKind.LOCAL_DRY_RUN ->
-                    "تم حفظ الوضع المحلي التجريبي بنجاح (لا يرسل أي بيانات للخارج)."
+                    getString(R.string.settings_local_save_confirmation)
                 updated.externalScreenSharingApproved ->
-                    "تم حفظ الإعدادات والمفتاح المشفّر محلياً، وفُعّلت الموافقة حتى إلغائها يدوياً."
+                    getString(R.string.settings_consent_saved)
                 else ->
-                    "تم حفظ الإعدادات بنجاح. الإرسال الخارجي معطل افتراضياً."
+                    getString(R.string.settings_external_disabled_confirmation)
             }
             showFeedback(success = true, message = msg)
             Toast.makeText(this, "تم حفظ الإعدادات محلياً.", Toast.LENGTH_SHORT).show()

@@ -11,7 +11,6 @@ import com.aledari.arabicscreenagent.core.model.ScreenSnapshot
 import com.aledari.arabicscreenagent.core.model.StepRecord
 import com.aledari.arabicscreenagent.core.model.WindowSecurityState
 import com.aledari.arabicscreenagent.core.safety.GuardDecision
-import com.aledari.arabicscreenagent.core.safety.OutboundTextRedactor
 import com.aledari.arabicscreenagent.core.safety.RevalidationOutcome
 import com.aledari.arabicscreenagent.core.safety.SafetyGuard
 import com.aledari.arabicscreenagent.core.safety.SafetyPolicy
@@ -23,6 +22,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 interface ScreenReader {
@@ -48,8 +48,20 @@ data class WaitConfig(
     val pollIntervalMs: Long = 200L,
     val maxStaleReReadsPerStep: Int = 1,
     val transitionRetryAttempts: Int = 5,
-    val transitionRetryIntervalMs: Long = 350L
-)
+    val transitionRetryIntervalMs: Long = 350L,
+    val taskTimeoutMs: Long = 120_000L
+) {
+    init {
+        require(openAppTimeoutMs > 0L) { "openAppTimeoutMs must be positive" }
+        require(interactionTimeoutMs > 0L) { "interactionTimeoutMs must be positive" }
+        require(searchSubmitTimeoutMs > 0L) { "searchSubmitTimeoutMs must be positive" }
+        require(pollIntervalMs > 0L) { "pollIntervalMs must be positive" }
+        require(transitionRetryIntervalMs > 0L) { "transitionRetryIntervalMs must be positive" }
+        require(taskTimeoutMs > 0L) { "taskTimeoutMs must be positive" }
+        require(maxStaleReReadsPerStep >= 0) { "maxStaleReReadsPerStep cannot be negative" }
+        require(transitionRetryAttempts > 0) { "transitionRetryAttempts must be positive" }
+    }
+}
 
 private sealed class WaitResult {
     data class Changed(val snapshot: ScreenSnapshot) : WaitResult()
@@ -103,6 +115,16 @@ class AgentLoopEngine(
             onStateChanged(failed)
             return failed
         }
+        return withTimeoutOrNull(waitConfig.taskTimeoutMs) {
+            runTask(taskArabic, onStateChanged, onLog)
+        } ?: finishTaskTimeout(onStateChanged, onLog)
+    }
+
+    private suspend fun runTask(
+        taskArabic: String,
+        onStateChanged: (AgentState) -> Unit,
+        onLog: (String) -> Unit
+    ): AgentState {
         stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
 
         val trimmedTask = taskArabic.trim()
@@ -226,7 +248,7 @@ class AgentLoopEngine(
                             )
                         }
                         is AiDecisionResult.Error -> {
-                            val safeErr = safetyGuard.sanitizeLogText(aiResult.reasonArabic)
+                            val safeErr = "تعذر إكمال المهمة بأمان؛ يرجى مراجعة الشاشة والمحاولة يدوياً."
                             val failed = AgentState.Failed(safeErr)
                             onLog(safeErr)
                             onStateChanged(failed)
@@ -244,8 +266,8 @@ class AgentLoopEngine(
 
                     if (enriched is AgentAction.AskUser && modelFormatRetries < maxModelFormatRetries) {
                         modelFormatRetries++
-                        val correctionMsg = "تنبيه تصحيح للنموذج (${enriched.reason}): يرجى إرسال كائن JSON صالح فقط."
-                        onLog("تنبيه صياغة النموذج (محاولة تصحيح $modelFormatRetries من $maxModelFormatRetries): ${enriched.reason}")
+                        val correctionMsg = "تنبيه تصحيح: يرجى إرسال استجابة صالحة فقط."
+                        onLog("تنبيه صياغة النموذج (محاولة تصحيح $modelFormatRetries من $maxModelFormatRetries).")
                         history += StepRecord(
                             stepNumber = step,
                             screenPackage = snapshot.activePackage,
@@ -262,7 +284,12 @@ class AgentLoopEngine(
                 resolvedAction
             }
 
-            when (val actionGuard = safetyGuard.inspectActionBeforeExecution(proposedAction, snapshot, history)) {
+            when (val actionGuard = safetyGuard.inspectActionBeforeExecution(
+                action = proposedAction,
+                snapshot = snapshot,
+                history = history,
+                taskContext = trimmedTask
+            )) {
                 is GuardDecision.StopAndAskUser -> {
                     return finishWaiting(
                         reason = "مطلوب تدخلك (${actionGuard.code})",
@@ -277,7 +304,7 @@ class AgentLoopEngine(
 
             when (proposedAction) {
                 is AgentAction.Done -> {
-                    val safeSummary = safetyGuard.sanitizeLogText(proposedAction.summary)
+                    val safeSummary = "اكتملت المهمة بنجاح."
                     val completed = AgentState.Completed(safeSummary)
                     onLog("اكتملت المهمة: $safeSummary")
                     onStateChanged(completed)
@@ -285,7 +312,7 @@ class AgentLoopEngine(
                 }
 
                 is AgentAction.Fail -> {
-                    val safeReason = safetyGuard.sanitizeLogText(proposedAction.reason)
+                    val safeReason = "تعذر إكمال المهمة؛ يرجى مراجعة الشاشة والمحاولة يدوياً."
                     val failed = AgentState.Failed(safeReason)
                     onLog("فشل: $safeReason")
                     onStateChanged(failed)
@@ -303,20 +330,20 @@ class AgentLoopEngine(
                             liveSnapshot = liveSnapshot,
                             action = proposedAction,
                             history = history,
-                            safetyGuard = stepSafetyGuard
+                            safetyGuard = stepSafetyGuard,
+                            taskContext = trimmedTask
                         )
                     ) {
                         is RevalidationOutcome.Confirmed -> revalidation.liveSnapshot
                         is RevalidationOutcome.NeedsReRead -> {
-                            val safeReReadReason = safetyGuard.sanitizeLogText(revalidation.reasonArabic)
                             if (staleRetriesForCurrentStep < waitConfig.maxStaleReReadsPerStep) {
                                 staleRetriesForCurrentStep++
-                                onLog("إعادة قراءة الشاشة: $safeReReadReason")
+                                onLog("تغيّرت الواجهة؛ جارٍ إعادة قراءتها قبل التنفيذ.")
                                 continue
                             }
                             return finishWaiting(
                                 reason = "تغيّرت الواجهة قبل تنفيذ الإجراء",
-                                detail = "$safeReReadReason توقفتُ لطلب تدخلك بدلاً من التكرار.",
+                                detail = "تعذر التحقق من الواجهة بأمان. يرجى مراجعتها يدوياً.",
                                 onStateChanged = onStateChanged,
                                 onLog = onLog
                             )
@@ -347,15 +374,14 @@ class AgentLoopEngine(
 
                     when (execOutcome) {
                         is ExecutionOutcome.RetryableUiChanged -> {
-                            val safeExecReason = safetyGuard.sanitizeLogText(execOutcome.reason)
                             if (staleRetriesForCurrentStep < waitConfig.maxStaleReReadsPerStep) {
                                 staleRetriesForCurrentStep++
-                                onLog("إعادة قراءة بعد تغيّر العنصر: $safeExecReason")
+                                onLog("تغيّر العنصر؛ جارٍ إعادة قراءة الواجهة قبل التنفيذ.")
                                 continue
                             }
                             return finishWaiting(
                                 reason = "تغيّر العنصر أثناء التنفيذ",
-                                detail = safeExecReason,
+                                detail = "تعذر التحقق من العنصر بأمان. يرجى مراجعة الشاشة يدوياً.",
                                 onStateChanged = onStateChanged,
                                 onLog = onLog
                             )
@@ -371,7 +397,7 @@ class AgentLoopEngine(
                         }
 
                         is ExecutionOutcome.Failure -> {
-                            val safeFailure = safetyGuard.sanitizeLogText(execOutcome.reason)
+                            val safeFailure = "تعذر إكمال الإجراء بأمان؛ يرجى مراجعة الشاشة والمحاولة يدوياً."
                             val failed = AgentState.Failed(safeFailure)
                             onLog(safeFailure)
                             onStateChanged(failed)
@@ -380,13 +406,7 @@ class AgentLoopEngine(
 
                         is ExecutionOutcome.Success -> {
                             val preSig = verifiedSnapshot.signature()
-                            val actionSummary = if (proposedAction is AgentAction.TypeText &&
-                                execOutcome.message.contains("تم النقر على شريط البحث لفتحه")
-                            ) {
-                                execOutcome.message
-                            } else {
-                                desc
-                            }
+                            val actionSummary = desc
                             history += StepRecord(
                                 stepNumber = step,
                                 screenPackage = verifiedSnapshot.activePackage,
@@ -394,10 +414,6 @@ class AgentLoopEngine(
                                 actionSummary = actionSummary,
                                 actionKey = proposedAction.dedupKey()
                             )
-                            if (actionSummary != desc) {
-                                onLog("تحديث الإجراء: $actionSummary")
-                            }
-
                             onStateChanged(
                                 AgentState.Running(step, policy.maxSteps, "بانتظار استجابة الواجهة...")
                             )
@@ -418,7 +434,7 @@ class AgentLoopEngine(
                                 is WaitResult.TimedOut -> {
                                     return finishWaiting(
                                         reason = "انتهت مهلة استجابة الواجهة",
-                                        detail = "لم تتغير الشاشة أو تظهر النتيجة المتوقعة بعد '$actionSummary'. لم أكرر الإجراء لعدم وضوح النتيجة؛ يرجى التحقق يدوياً.",
+                                        detail = "لم يمكن التحقق من استجابة الواجهة. لم أكرر الإجراء؛ يرجى مراجعة الشاشة يدوياً.",
                                         onStateChanged = onStateChanged,
                                         onLog = onLog
                                     )
@@ -435,7 +451,7 @@ class AgentLoopEngine(
                                         if (!textPresent) {
                                             return finishWaiting(
                                                 reason = "تعذر التحقق من ظهور النص في الحقل",
-                                                detail = "تمت محاولة كتابة '${proposedAction.text}' ولكن النص لم يظهر في الحقل بعد القراءة؛ يرجى التحقق يدوياً.",
+                                                detail = "تعذر التحقق من اكتمال الإجراء. يرجى مراجعة الشاشة يدوياً.",
                                                 onStateChanged = onStateChanged,
                                                 onLog = onLog
                                             )
@@ -461,6 +477,19 @@ class AgentLoopEngine(
             stopStateIfInterrupted(onStateChanged, onLog)?.let { return it }
             throw cancel
         }
+    }
+
+    private fun finishTaskTimeout(
+        onStateChanged: (AgentState) -> Unit,
+        onLog: (String) -> Unit
+    ): AgentState {
+        aiProvider.cancelPending()
+        return finishWaiting(
+            reason = "انتهت المهلة الإجمالية للمهمة",
+            detail = "انتهى الوقت المحدد للمهمة. راجع الشاشة وأكملها يدوياً؛ لم تُكرر الإجراءات.",
+            onStateChanged = onStateChanged,
+            onLog = onLog
+        )
     }
 
     private suspend fun readScreenWithTransitionRetry(): ScreenSnapshot? {
@@ -623,6 +652,7 @@ class AgentLoopEngine(
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun finishWaiting(
         reason: String,
         detail: String,
@@ -630,10 +660,13 @@ class AgentLoopEngine(
         onLog: (String) -> Unit,
         logPrefix: String = ""
     ): AgentState {
-        val safeReason = safetyGuard.sanitizeLogText(reason)
-        val safeDetail = safetyGuard.sanitizeLogText(detail)
+        val safeCode = SAFE_REASON_CODE_REGEX.find(reason)?.groupValues?.getOrNull(1)
+        val safeReason = safeCode?.let { "توقف أمني ($it)" }
+            ?: reason.takeIf { it in SAFE_WAITING_REASONS }
+            ?: "توقفت المهمة للمراجعة اليدوية"
+        val safeDetail = "تعذر إكمال الخطوة بأمان. راجع الشاشة وأكملها يدوياً؛ لم يُعرض محتوى الشاشة في رسالة الخطأ."
         val waiting = AgentState.WaitingForUser(reasonArabic = safeReason, detailArabic = safeDetail)
-        onLog("$logPrefix$safeDetail")
+        onLog("توقفت المهمة للمراجعة اليدوية؛ لم تُسجّل تفاصيل النص أو الشاشة.")
         onStateChanged(waiting)
         return waiting
     }
@@ -648,17 +681,14 @@ class AgentLoopEngine(
     }
 
     private fun describeActionArabic(action: AgentAction): String = when (action) {
-        is AgentAction.OpenApp -> "فتح تطبيق (${action.packageName})"
-        is AgentAction.TapNode -> {
-            val safeLabel = OutboundTextRedactor.sanitize(action.expectedLabel, 120)
-            "الضغط على '${safeLabel.ifBlank { "#${action.nodeId}" }}'"
-        }
-        is AgentAction.TypeText -> "كتابة '${OutboundTextRedactor.sanitize(action.text, 120)}'"
+        is AgentAction.OpenApp -> "فتح التطبيق المطلوب"
+        is AgentAction.TapNode -> "الضغط على العنصر المحدد"
+        is AgentAction.TypeText -> "كتابة نص في الحقل المحدد"
         is AgentAction.Scroll -> "تمرير الشاشة"
         is AgentAction.NavigateBack -> "الرجوع خطوة"
-        is AgentAction.AskUser -> OutboundTextRedactor.sanitize(action.reason, 160)
-        is AgentAction.Done -> OutboundTextRedactor.sanitize(action.summary, 160)
-        is AgentAction.Fail -> OutboundTextRedactor.sanitize(action.reason, 160)
+        is AgentAction.AskUser -> "يلزم مراجعة المستخدم"
+        is AgentAction.Done -> "اكتملت المهمة"
+        is AgentAction.Fail -> "تعذر إكمال المهمة"
     }
 
     private fun resolveTargetPackageForTask(taskArabic: String, defaultPkg: String): String {
@@ -669,5 +699,22 @@ class AgentLoopEngine(
             lower.contains("خرائط") || lower.contains("maps") || lower.contains("صيدلية") -> SafetyPolicy.MAPS_PACKAGE
             else -> ""
         }
+    }
+
+    private companion object {
+        val SAFE_REASON_CODE_REGEX = Regex("""\(([A-Z][A-Z0-9_]{1,63})\)""")
+        val SAFE_WAITING_REASONS = setOf(
+            "تعذرت قراءة الشاشة الحالية",
+            "تغيّرت الواجهة قبل تنفيذ الإجراء",
+            "تغيّر العنصر أثناء التنفيذ",
+            "توقف لطلب تدخلك",
+            "تعذرت قراءة الشاشة بعد التنفيذ",
+            "انتهت مهلة استجابة الواجهة",
+            "انتهت المهلة الإجمالية للمهمة",
+            "تعذر التحقق من ظهور النص في الحقل",
+            "فُقدت صلاحية التشغيل المطلوبة",
+            "تم إلغاء موافقة الإرسال الخارجي",
+            "مطلوب موافقة أو إعداد مزود الذكاء الاصطناعي"
+        )
     }
 }

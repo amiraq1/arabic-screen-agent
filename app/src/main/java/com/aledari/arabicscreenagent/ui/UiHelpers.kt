@@ -41,7 +41,7 @@ object UiHelpers {
         ivIcon: ImageView
     ) {
         if (connected) {
-            tvStatus.text = "الخدمة مفعلة ومتصلة وجاهزة لقراءة العناصر النصية داخل خرائط Google"
+            tvStatus.text = context.getString(R.string.accessibility_status_connected)
             styleBadge(
                 context = context,
                 badge = tvBadge,
@@ -54,8 +54,7 @@ object UiHelpers {
                 ColorStateList.valueOf(ContextCompat.getColor(context, R.color.status_success_accent))
             )
         } else {
-            tvStatus.text =
-                "غير مفعلة حالياً. افتح «إعدادات الوصول» لتشغيلها؛ وعلى HyperOS فعّل «السماح بالإعدادات المقيدة» من معلومات التطبيق إذا ظهر حظر"
+            tvStatus.text = context.getString(R.string.accessibility_status_disconnected)
             styleBadge(
                 context = context,
                 badge = tvBadge,

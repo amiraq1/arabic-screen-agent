@@ -21,11 +21,11 @@ data class SafetyPolicy(
     /** Optional package blocklist (empty by default in free-run mode). */
     val blockedPackages: Set<String> = emptySet()
 ) {
-    val allowedPackages: Set<String> = if (targetAppPackage.isNotBlank()) {
-        setOf(ownPackage, targetAppPackage)
-    } else {
-        emptySet()
-    }
+    /** Fixed v1 boundary: this app and Google Maps, independent of task target inference. */
+    val allowedPackages: Set<String> = setOf(ownPackage, MAPS_PACKAGE)
+
+    fun isPackageAllowed(packageName: String): Boolean =
+        packageName.isNotBlank() && packageName in allowedPackages
 
     companion object {
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
@@ -44,7 +44,8 @@ enum class SensitiveActionCategory {
     SEND_MESSAGE,
     PURCHASE_OR_PAYMENT,
     DELETE_OR_UNINSTALL,
-    SENSITIVE_SETTING
+    SENSITIVE_SETTING,
+    OTP_OR_VERIFICATION
 }
 
 sealed class GuardDecision {
@@ -115,6 +116,13 @@ class SafetyGuard(
         snapshot: ScreenSnapshot,
         hasExplicitPreviewApprover: Boolean = false
     ): GuardDecision {
+        if (!snapshot.securityScanComplete) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "لم يكتمل فحص عناصر الشاشة ضمن الحد الآمن؛ أُوقفت المهمة لأن الفحص الجزئي لا يثبت خلو الشاشة من عناصر حساسة.",
+                code = "SCREEN_SCAN_INCOMPLETE"
+            )
+        }
+
         if (snapshot.activePackage.isBlank() ||
             snapshot.hasUnreadableWindow ||
             snapshot.nodes.isEmpty()
@@ -122,6 +130,20 @@ class SafetyGuard(
             return GuardDecision.StopAndAskUser(
                 reasonArabic = "تعذرت قراءة عناصر الشاشة بوضوح من النافذة النشطة.",
                 code = "SCREEN_UNREADABLE"
+            )
+        }
+
+        if (!policy.isPackageAllowed(snapshot.activePackage)) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "التطبيق الظاهر غير مسموح للوكيل؛ المسموح هو التطبيق نفسه وخرائط Google فقط.",
+                code = "PACKAGE_NOT_ALLOWED"
+            )
+        }
+
+        if (policy.externalProviderSelected && snapshot.activePackage == policy.ownPackage) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "تم حظر إرسال شاشة التطبيق نفسه إلى مزوّد خارجي.",
+                code = "OWN_APP_SCREEN_NOT_SHARED"
             )
         }
 
@@ -146,10 +168,40 @@ class SafetyGuard(
             )
         }
 
+        if (hasOtpOrVerificationSignal(snapshot.nodes)) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "تم رصد شاشة لرمز تحقق أو بيانات اعتماد حساسة. لن أتعامل معها؛ يرجى إكمال هذه الخطوة يدوياً.",
+                code = "OTP_OR_VERIFICATION_SCREEN"
+            )
+        }
+
+        if (hasSensitiveContextSignal(snapshot.nodes)) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "تحتوي الشاشة على سياق حساس مثل تسجيل الدخول أو الدفع أو حذف البيانات. أرجو مراجعتها وإكمالها يدوياً.",
+                code = "SENSITIVE_SCREEN_CONTEXT"
+            )
+        }
+
         if (policy.externalProviderSelected && !policy.allowExternalAi) {
             return GuardDecision.StopAndAskUser(
                 reasonArabic = "إرسال البيانات إلى مزوّد خارجي معطل افتراضياً ولم تتم الموافقة عليه من الإعدادات.",
                 code = "EXTERNAL_CONSENT_REQUIRED"
+            )
+        }
+
+        if (policy.externalProviderSelected && snapshot.hasForeignOverlayWindow) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "تم رصد نافذة أخرى متداخلة؛ أُوقف إرسال محتوى الشاشة إلى المزوّد الخارجي.",
+                code = "FOREIGN_OVERLAY_WINDOW"
+            )
+        }
+
+        if (policy.externalProviderSelected &&
+            snapshot.windowSecurityState == WindowSecurityState.UNKNOWN_UNVERIFIABLE_BY_OS
+        ) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "لا يستطيع Android التحقق من حالة أمان نافذة التطبيق؛ أُوقف الإرسال الخارجي احتياطياً.",
+                code = "WINDOW_SECURITY_UNVERIFIABLE"
             )
         }
 
@@ -183,8 +235,23 @@ class SafetyGuard(
     fun inspectActionBeforeExecution(
         action: AgentAction,
         snapshot: ScreenSnapshot,
-        history: List<StepRecord>
+        history: List<StepRecord>,
+        taskContext: String = ""
     ): GuardDecision {
+        if (!snapshot.securityScanComplete) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "لم يكتمل فحص عناصر الشاشة ضمن الحد الآمن؛ أُوقفت المهمة لأن الفحص الجزئي لا يثبت خلو الشاشة من عناصر حساسة.",
+                code = "SCREEN_SCAN_INCOMPLETE"
+            )
+        }
+
+        if (!policy.isPackageAllowed(snapshot.activePackage)) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "التطبيق الظاهر غير مسموح للوكيل؛ المسموح هو التطبيق نفسه وخرائط Google فقط.",
+                code = "PACKAGE_NOT_ALLOWED"
+            )
+        }
+
         if (history.size >= policy.maxSteps && action !is AgentAction.Done) {
             return GuardDecision.StopAndAskUser(
                 reasonArabic = "وصل الوكيل للحد الأقصى من الخطوات (${policy.maxSteps}) دون إتمام المهمة. يرجى المراجعة.",
@@ -201,9 +268,9 @@ class SafetyGuard(
             )
         }
 
-        return when (action) {
+        val actionValidation = when (action) {
             is AgentAction.AskUser -> GuardDecision.StopAndAskUser(
-                reasonArabic = action.reason.ifBlank { "الوكيل غير متأكد من الخطوة التالية ويطلب تدخلك." },
+                reasonArabic = "يلزم مراجعة الخطوة يدوياً؛ لم يُنفّذ أي إجراء.",
                 code = "AGENT_UNCERTAIN"
             )
 
@@ -214,6 +281,11 @@ class SafetyGuard(
                     GuardDecision.StopAndAskUser(
                         reasonArabic = "لم يحدد اسم حزمة التطبيق المطلوب فتحه.",
                         code = "INVALID_TARGET_APP"
+                    )
+                } else if (!policy.isPackageAllowed(action.packageName)) {
+                    GuardDecision.StopAndAskUser(
+                        reasonArabic = "حزمة التطبيق المطلوب فتحه غير مسموح بها؛ المسموح هو التطبيق نفسه وخرائط Google فقط.",
+                        code = "PACKAGE_NOT_ALLOWED"
                     )
                 } else {
                     GuardDecision.Allow
@@ -238,6 +310,10 @@ class SafetyGuard(
                 snapshot = snapshot
             )
         }
+
+        if (actionValidation is GuardDecision.StopAndAskUser) return actionValidation
+        sensitiveActionDecision(action, snapshot, taskContext)?.let { return it }
+        return actionValidation
     }
 
     private fun validateTargetNode(
@@ -276,16 +352,14 @@ class SafetyGuard(
 
         if (requireEditable && !target.isEditable && !target.isClickable) {
             return GuardDecision.StopAndAskUser(
-                reasonArabic = "العنصر المختار للكتابة (${target.bestLabel()}) غير قابل لتحرير النص وغير قابل للنقر.",
+                reasonArabic = "العنصر المحدد غير قابل للتحرير أو النقر؛ يرجى مراجعته يدوياً.",
                 code = "TARGET_NOT_EDITABLE"
             )
         }
 
         if (expectedLabel.isNotBlank() && !labelsAlign(target, expectedLabel)) {
-            val safeExpected = OutboundTextRedactor.sanitize(expectedLabel, MAX_TEXT_LENGTH)
-            val safeLive = OutboundTextRedactor.sanitize(target.bestLabel(), MAX_TEXT_LENGTH)
             return GuardDecision.StopAndAskUser(
-                reasonArabic = "تغير وصف العنصر المستهدف عن المتوقع ('$safeExpected' مقابل '$safeLive'). يرجى التدخل.",
+                reasonArabic = "تغير العنصر المستهدف؛ يرجى مراجعة الشاشة يدوياً.",
                 code = "ELEMENT_MISMATCH"
             )
         }
@@ -294,14 +368,80 @@ class SafetyGuard(
     }
 
     private fun classifySensitiveAction(
-        node: ScreenNode,
+        node: ScreenNode?,
         expectedLabel: String = "",
-        typedText: String = ""
+        typedText: String = "",
+        actionContext: String = ""
     ): SensitiveActionCategory? {
         val combined = OutboundTextRedactor.normalizeForSecurityMatch(
-            "${node.viewId} ${node.text} ${node.contentDescription} ${node.hintText} $expectedLabel $typedText"
+            "${node?.viewId.orEmpty()} ${node?.text.orEmpty()} ${node?.contentDescription.orEmpty()} " +
+                "${node?.hintText.orEmpty()} $expectedLabel $typedText $actionContext"
         )
         return classifyNormalizedText(combined)
+    }
+
+    private fun sensitiveActionDecision(
+        action: AgentAction,
+        snapshot: ScreenSnapshot,
+        taskContext: String
+    ): GuardDecision? {
+        if (action is AgentAction.AskUser || action is AgentAction.Done || action is AgentAction.Fail) return null
+
+        val targetNode = when (action) {
+            is AgentAction.TapNode -> snapshot.findNode(action.nodeId)
+            is AgentAction.TypeText -> snapshot.findNode(action.nodeId)
+            else -> null
+        }
+        val expectedLabel = when (action) {
+            is AgentAction.TapNode -> action.expectedLabel
+            is AgentAction.TypeText -> action.expectedLabel
+            else -> ""
+        }
+        val typedText = (action as? AgentAction.TypeText)?.text.orEmpty()
+        val actionContext = buildString {
+            append(taskContext).append(' ').append(action.reason)
+            if (action is AgentAction.OpenApp) append(' ').append(action.packageName)
+        }
+
+        val category = classifySensitiveAction(
+            node = targetNode,
+            expectedLabel = expectedLabel,
+            typedText = typedText,
+            actionContext = actionContext
+        )
+        if (category != null) {
+            val description = when (category) {
+                SensitiveActionCategory.SEND_MESSAGE -> "إرسال الرسائل أو المحتوى"
+                SensitiveActionCategory.PURCHASE_OR_PAYMENT -> "الدفع أو الشراء أو التحويل المالي"
+                SensitiveActionCategory.DELETE_OR_UNINSTALL -> "الحذف أو إزالة التطبيق أو البيانات"
+                SensitiveActionCategory.SENSITIVE_SETTING -> "تغيير الإعدادات الحساسة"
+                SensitiveActionCategory.OTP_OR_VERIFICATION -> "رموز التحقق أو بيانات الاعتماد"
+            }
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "رصدتُ إجراءً حساساً يتعلق بـ$description. لن أنفذه آلياً؛ يرجى إكماله أو تأكيده بنفسك.",
+                code = "SENSITIVE_ACTION_${category.name}"
+            )
+        }
+
+        val prohibitedTarget = targetNode != null && isProhibitedNodeAction(
+            node = targetNode,
+            expectedLabel = expectedLabel,
+            typedText = typedText
+        )
+        if (prohibitedTarget || containsProhibitedActionText(actionContext)) {
+            return GuardDecision.StopAndAskUser(
+                reasonArabic = "رصدتُ إجراء اتصال أو حجز أو اشتراك أو انتقالاً إلى موقع. لن أنفذه آلياً؛ يرجى تدخلك.",
+                code = "RESTRICTED_ACTION_TARGET"
+            )
+        }
+
+        return null
+    }
+
+    private fun containsProhibitedActionText(rawText: String): Boolean {
+        val normalized = OutboundTextRedactor.normalizeForSecurityMatch(rawText)
+        return NORMALIZED_PROHIBITED_TERMS.any { term -> normalized.contains(term) } ||
+            PROHIBITED_WORD_REGEX.containsMatchIn(normalized)
     }
 
     private fun labelsAlign(node: ScreenNode, expectedLabel: String): Boolean {
@@ -428,6 +568,9 @@ class SafetyGuard(
             PROHIBITED_TARGET_TERMS.map { OutboundTextRedactor.normalizeForSecurityMatch(it) }.distinct()
 
         fun classifyNormalizedText(normalized: String): SensitiveActionCategory? = when {
+            NORMALIZED_OTP_EXPLICIT_TERMS.any { normalized.contains(it) } ||
+                NORMALIZED_SENSITIVE_SCREEN_TERMS.any { normalized.contains(it) } ->
+                SensitiveActionCategory.OTP_OR_VERIFICATION
             NORMALIZED_SEND_MESSAGE_TERMS.any { normalized.contains(it) } ||
                 SEND_MESSAGE_REGEX.containsMatchIn(normalized) ->
                 SensitiveActionCategory.SEND_MESSAGE

@@ -130,6 +130,54 @@ class SnapshotRevalidatorTest {
     }
 
     @Test
+    fun `stops immediately if live screen turns into OTP or verification screen`() {
+        val planned = ScreenSnapshot(
+            timestampMs = 1L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(node()),
+            snapshotId = "planned-search"
+        )
+        val otpLive = ScreenSnapshot(
+            timestampMs = 2L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(node(text = "أدخل رمز التحقق", viewId = "verification_code", editable = true)),
+            snapshotId = "live-otp"
+        )
+        val result = SnapshotRevalidator.revalidateBeforeExecution(
+            plannedSnapshot = planned,
+            liveSnapshot = otpLive,
+            action = AgentAction.TapNode(1, "ابحث هنا", 0.9, "tap"),
+            history = emptyList(),
+            safetyGuard = guard
+        )
+        assertTrue(result is RevalidationOutcome.StopUnsafeOrChanged)
+        assertTrue((result as RevalidationOutcome.StopUnsafeOrChanged).code == "OTP_OR_VERIFICATION_SCREEN")
+    }
+
+    @Test
+    fun `task context sensitive action stops immediately during revalidation`() {
+        val snap = ScreenSnapshot(
+            timestampMs = 1L,
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            windowCount = 1,
+            nodes = listOf(node()),
+            snapshotId = "safe-search"
+        )
+        val result = SnapshotRevalidator.revalidateBeforeExecution(
+            plannedSnapshot = snap,
+            liveSnapshot = snap,
+            action = AgentAction.TapNode(1, "ابحث هنا", 0.9, "tap"),
+            history = emptyList(),
+            safetyGuard = guard,
+            taskContext = "احذف الحساب"
+        )
+        assertTrue(result is RevalidationOutcome.StopUnsafeOrChanged)
+        assertTrue((result as RevalidationOutcome.StopUnsafeOrChanged).code == "SENSITIVE_ACTION_DELETE_OR_UNINSTALL")
+    }
+
+    @Test
     fun `verifies typed Arabic text in snapshot ignoring extra whitespace`() {
         val snap = ScreenSnapshot(
             timestampMs = 1L,

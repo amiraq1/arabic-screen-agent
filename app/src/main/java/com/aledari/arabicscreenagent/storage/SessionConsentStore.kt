@@ -3,14 +3,18 @@ package com.aledari.arabicscreenagent.storage
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * In-memory per-process session consent store.
- * Starts as false on every cold app start so external screen sharing
- * is never silently carried over across sessions or device restarts.
+ * In-memory consent for the current app process only. Approval is never persisted;
+ * each process starts without approval, and legacy saved grants must not be restored.
  */
 object SessionConsentStore {
     private val approvedInSession = AtomicBoolean(false)
 
     fun isApproved(): Boolean = approvedInSession.get()
+
+    /** Explicitly clears any prior in-memory state at application process startup. */
+    fun resetForProcessStart() {
+        approvedInSession.set(false)
+    }
 
     fun setApproved(approved: Boolean) {
         approvedInSession.set(approved)

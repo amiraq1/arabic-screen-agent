@@ -144,7 +144,7 @@ object SettingsFormValidator {
                 usableByPolicy = true,
                 blockersArabic = emptyList(),
                 statusBadgeArabic = "مفعّل محلياً (لم يُختبر الاتصال)",
-                statusDetailArabic = "الشروط المحلية مستوفاة؛ سيُرسل الأمر ونصوص خرائط Google بموافقتك عند تشغيل مهمة، علماً أن اختيار المزود لا يضمن نجاح الاتصال الفعلي بالشبكة."
+                statusDetailArabic = "الشروط المحلية مستوفاة؛ لم يُختبر الاتصال الفعلي بالشبكة، واختيار المزوّد لا يضمن نجاحه."
             )
         } else {
             ExternalPolicyReadiness(

@@ -201,4 +201,50 @@ class WindowOverlapEvaluatorTest {
         assertTrue(unreadableApp.hasUnreadableWindow)
         assertEquals(WindowSecurityState.UNREADABLE_OR_RESTRICTED, unreadableApp.windowSecurityState)
     }
+
+    @Test
+    fun `fails closed when window enumeration is unavailable or an unknown window has no root`() {
+        val activeApp = ObservedWindow(
+            windowId = 1,
+            type = ObservedWindowType.APPLICATION,
+            packageName = SafetyPolicy.MAPS_PACKAGE,
+            isActive = true,
+            hasRootNode = true,
+            bounds = Bounds(0, 0, 1220, 2712)
+        )
+        val unavailable = WindowOverlapEvaluator.evaluate(
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            activeRootPresent = true,
+            ownPackage = "com.aledari.arabicscreenagent",
+            ownOverlayAttached = false,
+            displayWidthPx = 1220,
+            displayHeightPx = 2712,
+            windows = listOf(activeApp),
+            windowListReadable = false
+        )
+        assertTrue(unavailable.hasUnreadableWindow)
+        assertEquals(WindowSecurityState.UNREADABLE_OR_RESTRICTED, unavailable.windowSecurityState)
+
+        val unknownWindowWithoutRoot = WindowOverlapEvaluator.evaluate(
+            activePackage = SafetyPolicy.MAPS_PACKAGE,
+            activeRootPresent = true,
+            ownPackage = "com.aledari.arabicscreenagent",
+            ownOverlayAttached = false,
+            displayWidthPx = 1220,
+            displayHeightPx = 2712,
+            windows = listOf(
+                activeApp,
+                ObservedWindow(
+                    windowId = 2,
+                    type = ObservedWindowType.OTHER,
+                    packageName = "com.example.unknown",
+                    hasRootNode = false,
+                    bounds = Bounds(100, 500, 900, 1000)
+                )
+            )
+        )
+        assertTrue(unknownWindowWithoutRoot.hasUnreadableWindow)
+        assertTrue(unknownWindowWithoutRoot.hasForeignOverlayWindow)
+        assertEquals(WindowSecurityState.UNREADABLE_OR_RESTRICTED, unknownWindowWithoutRoot.windowSecurityState)
+    }
 }

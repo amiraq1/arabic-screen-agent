@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             val msg = "رُفضت صلاحية الميكروفون (RECORD_AUDIO)؛ احترمنا قرارك ولم يُنفّذ أي إجراء."
             showVoiceStatus(msg, isError = true)
-            AgentRuntime.reportVoiceFailure(msg)
+            AgentRuntime.reportVoiceFailure()
         }
     }
 
@@ -151,16 +151,24 @@ class MainActivity : AppCompatActivity() {
             displayRecognizedText = { transcript ->
                 etTaskPrompt.setText(transcript)
                 etTaskPrompt.setSelection(transcript.length)
-                showVoiceStatus("الأمر الصوتي المفهوم: \"$transcript\" — بدء التنفيذ مباشرةً...", isError = false)
-                AgentRuntime.reportVoiceRecognitionSuccess(transcript)
+                showVoiceStatus(getString(R.string.voice_recognized_direct, transcript), isError = false)
+                AgentRuntime.reportVoiceRecognitionSuccess()
             },
             startTaskDirect = { transcript ->
                 submitTaskText(transcript)
             },
-            reportFailure = { reason ->
+            reportFailure = { safeReason ->
                 lastSubmittedTaskText = etTaskPrompt.text?.toString().orEmpty().trim()
-                showVoiceStatus(reason, isError = true)
-                AgentRuntime.reportVoiceFailure(reason)
+                showVoiceStatus(safeReason, isError = true)
+                AgentRuntime.reportVoiceFailure()
+            },
+            displayPartialTranscript = { transcript ->
+                if (speechClient.isListening()) {
+                    showVoiceStatus(
+                        getString(R.string.voice_partial_transcript, transcript),
+                        isError = false
+                    )
+                }
             }
         )
 
@@ -513,13 +521,8 @@ class MainActivity : AppCompatActivity() {
         val root = findViewById<ViewGroup>(android.R.id.content)
         val view = LayoutInflater.from(this).inflate(R.layout.sheet_allowed_apps, root, false)
         val header = MainUiPolicy.resolveProviderHeader(currentProviderConfig)
-        view.findViewById<TextView>(R.id.tvSheetAllowedAppsSummary).text = buildString {
-            appendLine("• نطاق التشغيل: وضع حر لجميع التطبيقات بناءً على طلبك مع استمرار حظر حقول كلمات المرور والبيانات الحساسة.")
-            appendLine("• حماية الشاشة الخاصة: تطبيقنا ($packageName) لا تُرسل شاشته لأي مزوّد خارجي مطلقاً.")
-            appendLine("• حماية الإجراءات الحساسة: يتوقف المساعد فوراً عند حقول كلمات المرور، ورموز التحقق (OTP)، وأزرار الاتصال أو الدفع أو الحذف.")
-            appendLine("• إيقاف فوري + جلسة مؤقتة: موافقة الإرسال الخارجي تُحفظ للجلسة الحالية فقط وتُصفَّر عند إعادة التشغيل.")
-            append("• المزوّد الحالي: ${header.badgeText} — وتصوير الشاشة معطّل (TEXT-ONLY).")
-        }
+        view.findViewById<TextView>(R.id.tvSheetAllowedAppsSummary).text =
+            getString(R.string.allowed_apps_summary, header.badgeText)
         view.findViewById<MaterialButton>(R.id.btnSheetAllowedClose).setOnClickListener {
             dialog.dismiss()
         }
@@ -600,6 +603,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startVoiceListening() {
         btnVoiceCommand.isSelected = true
+        btnVoiceCommand.contentDescription = getString(R.string.cd_mic_cancel_button)
         ViewCompat.setStateDescription(btnVoiceCommand, "جاري الاستماع")
         ImageViewCompat.setImageTintList(
             btnVoiceCommand,
@@ -608,6 +612,13 @@ class MainActivity : AppCompatActivity() {
         speechClient.startListening(
             onStatusArabic = { statusText ->
                 runOnUiThread { showVoiceStatus(statusText, isError = false) }
+            },
+            onPartialTranscript = { transcript ->
+                runOnUiThread {
+                    if (speechClient.isListening()) {
+                        voiceCoordinator.handlePartialTranscript(transcript)
+                    }
+                }
             },
             onResult = { result ->
                 runOnUiThread {
@@ -628,6 +639,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetVoiceMicTint() {
         btnVoiceCommand.isSelected = false
+        btnVoiceCommand.contentDescription = getString(R.string.cd_mic_start_button)
         ViewCompat.setStateDescription(btnVoiceCommand, null)
         ImageViewCompat.setImageTintList(
             btnVoiceCommand,

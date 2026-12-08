@@ -5,15 +5,22 @@ import com.aledari.arabicscreenagent.core.model.ScreenSnapshot
 import com.aledari.arabicscreenagent.core.model.ScrollDirection
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 
 /**
  * Formats a sanitized screen snapshot into a compact, token-efficient list for LLM planning.
  */
 object ScreenSerializer {
+    private val SAFE_NODE_CLASS_NAMES = setOf(
+        "View", "TextView", "EditText", "Button", "ImageButton", "ImageView", "CheckBox",
+        "RadioButton", "Switch", "Spinner", "SeekBar", "ProgressBar", "ScrollView",
+        "HorizontalScrollView", "RecyclerView", "AutoCompleteTextView", "SearchView",
+        "LinearLayout", "FrameLayout", "RelativeLayout"
+    )
+
     fun formatForPrompt(snapshot: ScreenSnapshot, maxNodes: Int = 60): String {
         val header = buildString {
             appendLine("active_package: ${snapshot.activePackage}")
@@ -34,9 +41,14 @@ object ScreenSerializer {
                 if (node.viewId.isNotBlank()) add("id=\"${escapePromptField(node.viewId)}\"")
             }.joinToString(" ")
 
-            "[${node.nodeId}] ${node.className.substringAfterLast('.')} ($flags) $parts"
+            "[${node.nodeId}] ${safeNodeClassName(node.className)} ($flags) $parts"
         }
         return "$header$lines"
+    }
+
+    private fun safeNodeClassName(raw: String): String {
+        val simpleName = raw.substringAfterLast('.')
+        return simpleName.takeIf { it in SAFE_NODE_CLASS_NAMES } ?: "View"
     }
 
     private fun escapePromptField(raw: String): String {
@@ -65,7 +77,7 @@ internal data class RawActionPayload(
     val text: String? = null,
     val submitSearch: Boolean? = null,
     val direction: String? = null,
-    val confidence: Double? = null,
+    val confidence: JsonElement? = null,
     val reason: String? = null,
     val summary: String? = null
 )
@@ -89,14 +101,8 @@ object AgentActionParser {
     fun extractNodeId(element: JsonElement?): Int? {
         if (element == null) return null
         if (element is JsonPrimitive) {
-            element.intOrNull?.let { return it }
-            val str = element.content.trim()
-            str.toIntOrNull()?.let { return it }
-            val digits = Regex("""\d+""").find(str)?.value
-            return digits?.toIntOrNull()
-        }
-        if (element is JsonArray && element.isNotEmpty()) {
-            return extractNodeId(element.firstOrNull())
+            if (element.isString) return null
+            return element.intOrNull
         }
         return null
     }
@@ -119,14 +125,23 @@ object AgentActionParser {
         }
 
         val reason = payload.reason?.trim().orEmpty().take(MAX_REASON_LEN)
-        val rawConfidence = payload.confidence
-        val confidence = if (rawConfidence == null || rawConfidence.isNaN() || rawConfidence.isInfinite()) {
-            0.9
-        } else {
-            rawConfidence.coerceIn(0.0, 1.0)
+        val actionName = payload.action.trim().lowercase()
+        val confidence = (payload.confidence as? JsonPrimitive)
+            ?.takeUnless { it.isString }
+            ?.doubleOrNull
+            ?.takeIf {
+                it.isFinite() && it in 0.0..1.0
+            }
+        if (actionName == "tap" || actionName == "type_text") {
+            if (confidence == null) {
+                return AgentAction.AskUser("الثقة في الإجراء غير موجودة أو غير صالحة؛ تم رفض التنفيذ حفاظاً على السلامة.")
+            }
+            if (payload.nodeId != null && extractNodeId(payload.nodeId) == null) {
+                return AgentAction.AskUser("معرّف العنصر غير رقمي؛ تم رفض الإجراء حفاظاً على السلامة.")
+            }
         }
 
-        return when (payload.action.trim().lowercase()) {
+        return when (actionName) {
             "open_app" -> {
                 val pkg = payload.packageName?.trim().orEmpty()
                 if (pkg.isBlank() || pkg.length > MAX_PACKAGE_LEN) {
@@ -147,7 +162,7 @@ object AgentActionParser {
                     AgentAction.TapNode(
                         nodeId = id,
                         expectedLabel = label,
-                        confidence = confidence,
+                        confidence = confidence ?: return AgentAction.AskUser("الثقة في الإجراء غير صالحة؛ تم رفض التنفيذ حفاظاً على السلامة."),
                         reason = reason
                     )
                 }
@@ -194,7 +209,7 @@ object AgentActionParser {
                         text = text,
                         submitSearch = payload.submitSearch ?: false,
                         expectedLabel = label,
-                        confidence = confidence,
+                        confidence = confidence ?: return AgentAction.AskUser("الثقة في الإجراء غير صالحة؛ تم رفض التنفيذ حفاظاً على السلامة."),
                         reason = reason
                     )
                 }

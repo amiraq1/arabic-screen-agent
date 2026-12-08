@@ -48,7 +48,8 @@ class SafetyGuardTest {
         hasUnreadableWindow: Boolean = false,
         ownStopOverlayDetected: Boolean = false,
         containsPassword: Boolean = false,
-        containsSensitiveFlag: Boolean = false
+        containsSensitiveFlag: Boolean = false,
+        securityScanComplete: Boolean = true
     ) = ScreenSnapshot(
         timestampMs = 1000L,
         activePackage = pkg,
@@ -59,7 +60,8 @@ class SafetyGuardTest {
         ownStopOverlayDetected = ownStopOverlayDetected,
         containsPasswordNode = containsPassword,
         containsSensitiveDataFlag = containsSensitiveFlag,
-        nodes = nodes
+        nodes = nodes,
+        securityScanComplete = securityScanComplete
     )
 
     @Test
@@ -77,6 +79,30 @@ class SafetyGuardTest {
         val unreadableWin = guard.inspectScreenBeforeAi(sampleSnapshot(hasUnreadableWindow = true))
         assertTrue(unreadableWin is GuardDecision.StopAndAskUser)
         assertEquals("SCREEN_UNREADABLE", (unreadableWin as GuardDecision.StopAndAskUser).code)
+    }
+
+    @Test
+    fun `blocks incomplete security scan before AI and distinguishes its signature`() {
+        val complete = sampleSnapshot()
+        val incomplete = sampleSnapshot(securityScanComplete = false)
+
+        val result = guard.inspectScreenBeforeAi(incomplete)
+
+        assertTrue(result is GuardDecision.StopAndAskUser)
+        assertEquals("SCREEN_SCAN_INCOMPLETE", (result as GuardDecision.StopAndAskUser).code)
+        assertFalse(complete.signature() == incomplete.signature())
+    }
+
+    @Test
+    fun `blocks actions on an incomplete security scan`() {
+        val result = guard.inspectActionBeforeExecution(
+            action = AgentAction.Scroll(com.aledari.arabicscreenagent.core.model.ScrollDirection.DOWN, "scroll"),
+            snapshot = sampleSnapshot(securityScanComplete = false),
+            history = emptyList()
+        )
+
+        assertTrue(result is GuardDecision.StopAndAskUser)
+        assertEquals("SCREEN_SCAN_INCOMPLETE", (result as GuardDecision.StopAndAskUser).code)
     }
 
     @Test
@@ -100,7 +126,7 @@ class SafetyGuardTest {
     }
 
     @Test
-    fun `external mode blocks missing consent while allowing UNKNOWN window state and own app directly once consented`() {
+    fun `external mode blocks missing consent own app foreign overlays and UNKNOWN window state`() {
         val unapprovedGuard = SafetyGuard(
             SafetyPolicy(externalProviderSelected = true, allowExternalAi = false)
         )
@@ -114,10 +140,30 @@ class SafetyGuardTest {
         val ownApp = approvedExternalGuard.inspectScreenBeforeAi(
             sampleSnapshot(pkg = "com.aledari.arabicscreenagent")
         )
-        assertTrue(ownApp is GuardDecision.Allow)
+        assertTrue(ownApp is GuardDecision.StopAndAskUser)
+        assertEquals("OWN_APP_SCREEN_NOT_SHARED", (ownApp as GuardDecision.StopAndAskUser).code)
 
         val unknownMaps = approvedExternalGuard.inspectScreenBeforeAi(sampleSnapshot())
-        assertTrue(unknownMaps is GuardDecision.Allow)
+        assertTrue(unknownMaps is GuardDecision.StopAndAskUser)
+        assertEquals("WINDOW_SECURITY_UNVERIFIABLE", (unknownMaps as GuardDecision.StopAndAskUser).code)
+
+        val localUnknownMaps = guard.inspectScreenBeforeAi(sampleSnapshot())
+        assertEquals(GuardDecision.Allow, localUnknownMaps)
+
+        val externalOverlay = approvedExternalGuard.inspectScreenBeforeAi(
+            sampleSnapshot(
+                windowSecurityState = WindowSecurityState.UNREADABLE_OR_RESTRICTED,
+                hasForeignOverlayWindow = true
+            )
+        )
+        assertTrue(externalOverlay is GuardDecision.StopAndAskUser)
+        assertEquals("WINDOW_UNREADABLE_OR_RESTRICTED", (externalOverlay as GuardDecision.StopAndAskUser).code)
+
+        val readableOverlay = approvedExternalGuard.inspectScreenBeforeAi(
+            sampleSnapshot(hasForeignOverlayWindow = true)
+        )
+        assertTrue(readableOverlay is GuardDecision.StopAndAskUser)
+        assertEquals("FOREIGN_OVERLAY_WINDOW", (readableOverlay as GuardDecision.StopAndAskUser).code)
     }
 
     @Test
@@ -141,36 +187,54 @@ class SafetyGuardTest {
     }
 
     @Test
-    fun `allows any non-empty package and open_app target in free-run mode`() {
-        val settingsSnap = sampleSnapshot(pkg = "com.android.settings")
-        assertTrue(guard.inspectScreenBeforeAi(settingsSnap) is GuardDecision.Allow)
-
-        val whatsappSnap = sampleSnapshot(
-            pkg = "com.whatsapp",
-            nodes = listOf(sampleNode(id = 1, pkg = "com.whatsapp", text = "دردشة"))
+    fun `allows only own app and Google Maps for screen access and app launches`() {
+        val ownPackage = "com.aledari.arabicscreenagent"
+        val expectedAllowedPackages = setOf(ownPackage, SafetyPolicy.MAPS_PACKAGE)
+        assertEquals(expectedAllowedPackages, SafetyPolicy().allowedPackages)
+        assertEquals(
+            expectedAllowedPackages,
+            SafetyPolicy(targetAppPackage = "com.whatsapp").allowedPackages
         )
-        assertTrue(guard.inspectScreenBeforeAi(whatsappSnap) is GuardDecision.Allow)
 
-        val openAny = guard.inspectActionBeforeExecution(
-            action = AgentAction.OpenApp("com.whatsapp", "open whatsapp"),
-            snapshot = settingsSnap,
+        val mapsSnapshot = sampleSnapshot()
+        val ownSnapshot = sampleSnapshot(pkg = ownPackage, nodes = listOf(sampleNode(pkg = ownPackage)))
+        assertTrue(guard.inspectScreenBeforeAi(mapsSnapshot) is GuardDecision.Allow)
+        assertTrue(guard.inspectScreenBeforeAi(ownSnapshot) is GuardDecision.Allow)
+
+        listOf("com.android.settings", "com.whatsapp", "com.google.android.packageinstaller").forEach { deniedPackage ->
+            val deniedScreen = sampleSnapshot(
+                pkg = deniedPackage,
+                nodes = listOf(sampleNode(pkg = deniedPackage, text = "تطبيق غير مسموح"))
+            )
+            val screenDecision = guard.inspectScreenBeforeAi(deniedScreen)
+            assertTrue("Expected screen block for $deniedPackage", screenDecision is GuardDecision.StopAndAskUser)
+            assertEquals("PACKAGE_NOT_ALLOWED", (screenDecision as GuardDecision.StopAndAskUser).code)
+
+            val launchDecision = guard.inspectActionBeforeExecution(
+                action = AgentAction.OpenApp(deniedPackage, "open denied app"),
+                snapshot = mapsSnapshot,
+                history = emptyList()
+            )
+            assertTrue("Expected launch block for $deniedPackage", launchDecision is GuardDecision.StopAndAskUser)
+            assertEquals("PACKAGE_NOT_ALLOWED", (launchDecision as GuardDecision.StopAndAskUser).code)
+        }
+
+        listOf(ownPackage, SafetyPolicy.MAPS_PACKAGE).forEach { allowedPackage ->
+            val decision = guard.inspectActionBeforeExecution(
+                action = AgentAction.OpenApp(allowedPackage, "open allowed app"),
+                snapshot = mapsSnapshot,
+                history = emptyList()
+            )
+            assertEquals("Expected launch allowance for $allowedPackage", GuardDecision.Allow, decision)
+        }
+
+        val blankTarget = guard.inspectActionBeforeExecution(
+            action = AgentAction.OpenApp("   ", "open blank app"),
+            snapshot = mapsSnapshot,
             history = emptyList()
         )
-        assertTrue(openAny is GuardDecision.Allow)
-
-        val openInstaller = guard.inspectActionBeforeExecution(
-            action = AgentAction.OpenApp("com.google.android.packageinstaller", "open installer"),
-            snapshot = settingsSnap,
-            history = emptyList()
-        )
-        assertTrue(openInstaller is GuardDecision.Allow)
-
-        val scrollWhatsApp = guard.inspectActionBeforeExecution(
-            action = AgentAction.Scroll(com.aledari.arabicscreenagent.core.model.ScrollDirection.DOWN, "scroll"),
-            snapshot = whatsappSnap,
-            history = emptyList()
-        )
-        assertTrue(scrollWhatsApp is GuardDecision.Allow)
+        assertTrue(blankTarget is GuardDecision.StopAndAskUser)
+        assertEquals("INVALID_TARGET_APP", (blankTarget as GuardDecision.StopAndAskUser).code)
     }
 
     @Test
@@ -198,26 +262,60 @@ class SafetyGuardTest {
     }
 
     @Test
-    fun `allows normal action buttons like send call delete payment and settings while keeping password targets blocked`() {
-        val allowedLabels = listOf(
-            "ادفع الآن",
-            "إرسال الرسالة",
-            "حذف البيانات",
-            "إعادة ضبط المصنع",
-            "اتصال بالرقم"
+    fun `blocks payment send delete settings and restricted actions by target before execution`() {
+        val blockedTargets = listOf(
+            "ادفع الآن" to "SENSITIVE_ACTION_PURCHASE_OR_PAYMENT",
+            "إرسال الرسالة" to "SENSITIVE_ACTION_SEND_MESSAGE",
+            "حذف البيانات" to "SENSITIVE_ACTION_DELETE_OR_UNINSTALL",
+            "إعادة ضبط المصنع" to "SENSITIVE_ACTION_SENSITIVE_SETTING",
+            "اتصال بالرقم" to "RESTRICTED_ACTION_TARGET"
         )
-        allowedLabels.forEach { label ->
+        blockedTargets.forEach { (label, expectedCode) ->
             val snap = sampleSnapshot(
-                pkg = "com.whatsapp",
-                nodes = listOf(sampleNode(id = 2, pkg = "com.whatsapp", text = label, viewId = "btn"))
+                pkg = SafetyPolicy.MAPS_PACKAGE,
+                nodes = listOf(sampleNode(id = 2, pkg = SafetyPolicy.MAPS_PACKAGE, text = label, viewId = "btn"))
             )
             val res = guard.inspectActionBeforeExecution(
                 action = AgentAction.TapNode(nodeId = 2, expectedLabel = label, confidence = 0.95, reason = "tap"),
                 snapshot = snap,
                 history = emptyList()
             )
-            assertTrue("Expected Allow for '$label'", res is GuardDecision.Allow)
+            assertTrue("Expected user intervention for '$label'", res is GuardDecision.StopAndAskUser)
+            assertEquals(expectedCode, (res as GuardDecision.StopAndAskUser).code)
         }
+
+        val safeTargetWithSensitiveTask = guard.inspectActionBeforeExecution(
+            action = AgentAction.TapNode(1, "ابحث هنا", 0.95, "tap"),
+            snapshot = sampleSnapshot(),
+            history = emptyList(),
+            taskContext = "أرسل رسالة"
+        )
+        assertTrue(safeTargetWithSensitiveTask is GuardDecision.StopAndAskUser)
+        assertEquals(
+            "SENSITIVE_ACTION_SEND_MESSAGE",
+            (safeTargetWithSensitiveTask as GuardDecision.StopAndAskUser).code
+        )
+
+        val taskRequestsOtp = guard.inspectActionBeforeExecution(
+            action = AgentAction.Scroll(com.aledari.arabicscreenagent.core.model.ScrollDirection.DOWN, "scroll"),
+            snapshot = sampleSnapshot(),
+            history = emptyList(),
+            taskContext = "أدخل رمز التحقق"
+        )
+        assertTrue(taskRequestsOtp is GuardDecision.StopAndAskUser)
+        assertEquals("SENSITIVE_ACTION_OTP_OR_VERIFICATION", (taskRequestsOtp as GuardDecision.StopAndAskUser).code)
+
+        val taskRequestsPassword = guard.inspectActionBeforeExecution(
+            action = AgentAction.TapNode(1, "ابحث هنا", 0.95, "tap"),
+            snapshot = sampleSnapshot(),
+            history = emptyList(),
+            taskContext = "أدخل كلمة المرور"
+        )
+        assertTrue(taskRequestsPassword is GuardDecision.StopAndAskUser)
+        assertEquals(
+            "SENSITIVE_ACTION_OTP_OR_VERIFICATION",
+            (taskRequestsPassword as GuardDecision.StopAndAskUser).code
+        )
 
         val pwTargetSnap = sampleSnapshot(
             nodes = listOf(sampleNode(id = 9, text = "كلمة المرور", password = true, editable = true))
@@ -229,6 +327,26 @@ class SafetyGuardTest {
         )
         assertTrue(pwTap is GuardDecision.StopAndAskUser)
         assertEquals("SENSITIVE_TARGET_NODE", (pwTap as GuardDecision.StopAndAskUser).code)
+    }
+
+    @Test
+    fun `blocks OTP screens and multi-signal sensitive screen context before AI`() {
+        val otpScreen = sampleSnapshot(
+            nodes = listOf(sampleNode(id = 1, text = "أدخل رمز التحقق", viewId = "verification_code", editable = true))
+        )
+        val otpDecision = guard.inspectScreenBeforeAi(otpScreen)
+        assertTrue(otpDecision is GuardDecision.StopAndAskUser)
+        assertEquals("OTP_OR_VERIFICATION_SCREEN", (otpDecision as GuardDecision.StopAndAskUser).code)
+
+        val contextualSensitiveScreen = sampleSnapshot(
+            nodes = listOf(
+                sampleNode(id = 1, text = "تسجيل الدخول", viewId = "login_title"),
+                sampleNode(id = 2, text = "الدفع الآن", viewId = "checkout_button")
+            )
+        )
+        val contextDecision = guard.inspectScreenBeforeAi(contextualSensitiveScreen)
+        assertTrue(contextDecision is GuardDecision.StopAndAskUser)
+        assertEquals("SENSITIVE_SCREEN_CONTEXT", (contextDecision as GuardDecision.StopAndAskUser).code)
     }
 
     @Test
@@ -340,10 +458,10 @@ class SafetyGuardTest {
     }
 
     @Test
-    fun `allows calls websites and settings taps while still blocking mismatched expectedLabel`() {
+    fun `blocks restricted call targets and still detects mismatched expectedLabel`() {
         val snap = sampleSnapshot(nodes = listOf(sampleNode(id = 3, text = "معلومات المكان", viewId = "place_info")))
         val mismatchedProposal = guard.inspectActionBeforeExecution(
-            action = AgentAction.TapNode(3, "اتصال بالرقم", 0.95, "call"),
+            action = AgentAction.TapNode(3, "اتجاهات", 0.95, "tap"),
             snapshot = snap,
             history = emptyList()
         )
@@ -356,7 +474,8 @@ class SafetyGuardTest {
             snapshot = callSnap,
             history = emptyList()
         )
-        assertTrue(allowedCall is GuardDecision.Allow)
+        assertTrue(allowedCall is GuardDecision.StopAndAskUser)
+        assertEquals("RESTRICTED_ACTION_TARGET", (allowedCall as GuardDecision.StopAndAskUser).code)
 
         val scrollStillSafe = guard.inspectActionBeforeExecution(
             action = AgentAction.Scroll(com.aledari.arabicscreenagent.core.model.ScrollDirection.DOWN, "scroll"),
@@ -388,7 +507,7 @@ class SafetyGuardTest {
     }
 
     @Test
-    fun `allows obfuscated Arabic labels on normal buttons while keeping normalized expectedLabel alignment`() {
+    fun `blocks obfuscated restricted Arabic call labels after normalization`() {
         val obfuscatedVariants = listOf(
             "ات\u200Bصال",
             "إتصال",
@@ -402,7 +521,8 @@ class SafetyGuardTest {
                 snapshot = snap,
                 history = emptyList()
             )
-            assertTrue("Expected Allow for obfuscated normal button '$variant'", res is GuardDecision.Allow)
+            assertTrue("Expected user intervention for obfuscated call button '$variant'", res is GuardDecision.StopAndAskUser)
+            assertEquals("RESTRICTED_ACTION_TARGET", (res as GuardDecision.StopAndAskUser).code)
         }
     }
 }

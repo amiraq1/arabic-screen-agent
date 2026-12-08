@@ -118,25 +118,30 @@ class PermissionsActivity : AppCompatActivity() {
     private fun renderCoreSection() {
         // 1. AccessibilityService
         val a11yConnected = AgentRuntime.serviceConnected.value
+        val accessibilitySpec = PermissionCatalog.accessibilitySpec(
+            explanationArabic = getString(R.string.accessibility_permission_explanation),
+            riskArabic = getString(R.string.accessibility_permission_risk),
+            currentUsageGuaranteeArabic = getString(R.string.accessibility_permission_guarantee)
+        )
         addPermissionCard(
             parent = coreContainer,
             spec = CardRenderSpec(
                 iconRes = R.drawable.ic_accessibility,
                 iconTintRes = if (a11yConnected) R.color.status_success_accent else R.color.status_warning_accent,
-                title = PermissionCatalog.accessibilitySpec.titleArabic,
-                meta = PermissionCatalog.accessibilitySpec.androidPermissionLabel,
+                title = accessibilitySpec.titleArabic,
+                meta = accessibilitySpec.androidPermissionLabel,
                 badgeText = if (a11yConnected) "مفعّلة" else "غير مفعّلة",
                 badgeBgRes = if (a11yConnected) R.color.status_success_container else R.color.status_warning_container,
                 badgeFgRes = if (a11yConnected) R.color.status_on_success_container else R.color.status_on_warning_container,
                 statusLine = if (a11yConnected) {
-                    "الحالة: مفعّلة ومتصلة وتقرأ نصوص الشاشة داخل خرائط Google فقط."
+                    getString(R.string.accessibility_status_connected)
                 } else {
-                    "الحالة: غير مفعّلة — تتطلب موافقتك اليدوية في إعدادات الوصول."
+                    getString(R.string.accessibility_status_disconnected)
                 },
-                details = "${PermissionCatalog.accessibilitySpec.explanationArabic}\n${PermissionCatalog.accessibilitySpec.currentUsageGuaranteeArabic}",
+                details = "${accessibilitySpec.explanationArabic}\n${accessibilitySpec.currentUsageGuaranteeArabic}",
                 primaryLabel = "إعدادات الوصول",
                 onPrimaryClick = {
-                    showPreActionDialog(PermissionCatalog.accessibilitySpec) {
+                    showPreActionDialog(accessibilitySpec) {
                         UiHelpers.openAccessibilitySettings(this)
                     }
                 },
@@ -193,8 +198,8 @@ class PermissionsActivity : AppCompatActivity() {
                 badgeText = internetPolicy.badgeText,
                 badgeBgRes = if (internetPolicy.isActiveExternal) R.color.status_warning_container else R.color.status_info_container,
                 badgeFgRes = if (internetPolicy.isActiveExternal) R.color.status_on_warning_container else R.color.status_on_info_container,
-                statusLine = internetPolicy.statusText,
-                details = "في الوضع المحلي لا تخرج أي حزمة شبكة من التطبيق. عند تفعيل مزود خارجي للجلسة الحالية، تُصفَّر الموافقة تلقائياً عند إغلاق التطبيق مع بقاء الحظر على تطبيقنا والنوافذ غير القابلة للتحقق والأسرار.",
+                statusLine = getString(internetPolicy.statusTextRes),
+                details = getString(R.string.permissions_internet_details),
                 primaryLabel = "مراجعة أو تعطيل الإرسال في الإعدادات",
                 onPrimaryClick = {
                     startActivity(Intent(this, SettingsActivity::class.java))
@@ -292,7 +297,7 @@ class PermissionsActivity : AppCompatActivity() {
                 badgeBgRes = R.color.status_neutral_container,
                 badgeFgRes = R.color.status_on_neutral_container,
                 statusLine = "الحالة: معطّلة عمداً — القراءة نصية من شجرة الواجهة فقط.",
-                details = "يحافظ التطبيق على تعطيل تصوير الشاشة وعدم تجاوز FLAG_SECURE، ومعاملة حالة حماية نوافذ التطبيقات الأخرى كغير معروفة من النظام.",
+                details = getString(R.string.accessibility_permission_guarantee),
                 primaryLabel = null,
                 onPrimaryClick = null
             )
@@ -309,7 +314,7 @@ class PermissionsActivity : AppCompatActivity() {
                 badgeBgRes = R.color.status_neutral_container,
                 badgeFgRes = R.color.status_on_neutral_container,
                 statusLine = "الحالة: غير مصرح بها في ملف Manifest ومحظورة برمجياً.",
-                details = "حُذفت أذونات الكاميرا والموقع بالكامل وفق مبدأ أقل صلاحية، ويبقى النطاق محصوراً بتطبيقنا وخرائط Google فقط.",
+                details = getString(R.string.permissions_protected_apps_details),
                 primaryLabel = null,
                 onPrimaryClick = null
             )

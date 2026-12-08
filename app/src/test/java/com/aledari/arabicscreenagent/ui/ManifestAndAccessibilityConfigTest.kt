@@ -22,12 +22,18 @@ class ManifestAndAccessibilityConfigTest {
     }
 
     @Test
-    fun `accessibility config keeps screenshots disabled, allows all apps without packageNames filter, and manifest declares minimal permissions`() {
+    fun `accessibility config limits packages to own app and Maps, keeps screenshots disabled, and manifest declares minimal permissions`() {
         val accessibilityXml = resolveAppFile("src/main/res/xml/agent_accessibility_config.xml").readText()
         assertTrue(accessibilityXml.contains("""android:canTakeScreenshot="false""""))
         assertFalse(accessibilityXml.contains("""android:canTakeScreenshot="true""""))
         assertTrue(accessibilityXml.contains("""android:canPerformGestures="true""""))
-        assertFalse(accessibilityXml.contains("android:packageNames"))
+        assertTrue(
+            accessibilityXml.contains(
+                """android:packageNames="com.aledari.arabicscreenagent,com.google.android.apps.maps"""
+            )
+        )
+        assertFalse(accessibilityXml.contains("com.whatsapp"))
+        assertFalse(accessibilityXml.contains("com.google.android.packageinstaller"))
         assertFalse(accessibilityXml.contains("flagIncludeNotImportantViews"))
 
         val manifestXml = resolveAppFile("src/main/AndroidManifest.xml").readText()
@@ -228,5 +234,25 @@ class ManifestAndAccessibilityConfigTest {
         // Should only launch connection tests from explicit button click flow
         val launchOccurrences = Regex("""launchConnectionTest\(""").findAll(settingsActivity).count()
         assertTrue(launchOccurrences == 3) // declaration + NeedsUrlConfirmation + Ready inside handleTestConnectionClick
+    }
+
+    @Test
+    fun `audit settings show only timestamp action and outcome with confirmed clearing and no export`() {
+        val settingsLayout = resolveAppFile("src/main/res/layout/activity_settings.xml").readText()
+        val settingsActivity = resolveAppFile("src/main/java/com/aledari/arabicscreenagent/ui/SettingsActivity.kt").readText()
+        val stringsXml = resolveAppFile("src/main/res/values/strings.xml").readText()
+
+        assertTrue(settingsLayout.contains("""android:id="@+id/cardActionAudit""""))
+        assertTrue(settingsLayout.contains("""android:id="@+id/tvActionAuditRecords""""))
+        assertTrue(settingsLayout.contains("""android:id="@+id/btnClearActionAudit""""))
+        assertTrue(settingsActivity.contains("actionAuditLog.readRecords()"))
+        assertTrue(settingsActivity.contains("record.timestampEpochMs"))
+        assertTrue(settingsActivity.contains("actionLabelResource(record.actionType)"))
+        assertTrue(settingsActivity.contains("outcomeLabelResource(record.outcome)"))
+        assertTrue(settingsActivity.contains("actionAuditLog.clear()"))
+        assertTrue(settingsActivity.contains("setPositiveButton(R.string.action_audit_confirm_clear)"))
+        assertFalse(settingsActivity.contains("Intent.ACTION_SEND"))
+        assertFalse(settingsActivity.contains("Intent.ACTION_CREATE_DOCUMENT"))
+        assertTrue(stringsXml.contains("لا يتضمن نص المهمة أو الشاشة أو محتوى الإدخال"))
     }
 }

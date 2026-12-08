@@ -22,7 +22,8 @@ object SnapshotRevalidator {
         liveSnapshot: ScreenSnapshot?,
         action: AgentAction,
         history: List<StepRecord>,
-        safetyGuard: SafetyGuard
+        safetyGuard: SafetyGuard,
+        taskContext: String = ""
     ): RevalidationOutcome {
         if (liveSnapshot == null) {
             return RevalidationOutcome.StopUnsafeOrChanged(
@@ -39,9 +40,18 @@ object SnapshotRevalidator {
             GuardDecision.Allow -> Unit
         }
 
-        when (val actionGuard = safetyGuard.inspectActionBeforeExecution(action, liveSnapshot, history)) {
+        when (val actionGuard = safetyGuard.inspectActionBeforeExecution(
+            action = action,
+            snapshot = liveSnapshot,
+            history = history,
+            taskContext = taskContext
+        )) {
             is GuardDecision.StopAndAskUser -> {
-                return if (action is AgentAction.TapNode || action is AgentAction.TypeText) {
+                val failClosedSensitiveDecision = actionGuard.code.startsWith("SENSITIVE_ACTION_") ||
+                    actionGuard.code == "RESTRICTED_ACTION_TARGET"
+                return if (!failClosedSensitiveDecision &&
+                    (action is AgentAction.TapNode || action is AgentAction.TypeText)
+                ) {
                     RevalidationOutcome.NeedsReRead(
                         reasonArabic = actionGuard.reasonArabic,
                         code = actionGuard.code
@@ -77,19 +87,19 @@ object SnapshotRevalidator {
 
         val plannedNode = plannedSnapshot.findNode(targetNodeId)
             ?: return RevalidationOutcome.NeedsReRead(
-                reasonArabic = "العنصر الأصلي ($targetNodeId) لم يعد مطابقاً لقراءة الشاشة.",
+                reasonArabic = "تعذر مطابقة العنصر مع قراءة الشاشة الحالية.",
                 code = "PLANNED_NODE_MISSING"
             )
 
         val liveNode = liveSnapshot.findNode(targetNodeId)
             ?: return RevalidationOutcome.NeedsReRead(
-                reasonArabic = "اختفى العنصر المستهدف ('${plannedNode.bestLabel()}') بعد تغيّر الشاشة.",
+                reasonArabic = "اختفى العنصر المستهدف بعد تغيّر الشاشة.",
                 code = "TARGET_NODE_DISAPPEARED"
             )
 
         if (!nodesStillMatch(plannedNode, liveNode, requireEditable = action is AgentAction.TypeText)) {
             return RevalidationOutcome.NeedsReRead(
-                reasonArabic = "تغيّر العنصر المستهدف ('${plannedNode.bestLabel()}' إلى '${liveNode.bestLabel()}') قبل التنفيذ.",
+                reasonArabic = "تغيّر العنصر المستهدف قبل التنفيذ.",
                 code = "TARGET_NODE_CHANGED"
             )
         }

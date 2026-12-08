@@ -2,8 +2,11 @@ package com.aledari.arabicscreenagent.core.llm
 
 import com.aledari.arabicscreenagent.core.format.AgentActionParser
 import com.aledari.arabicscreenagent.core.model.AgentAction
+import com.aledari.arabicscreenagent.core.model.ScreenSnapshot
 import com.aledari.arabicscreenagent.core.model.WindowSecurityState
 import com.aledari.arabicscreenagent.core.safety.OutboundTextRedactor
+import com.aledari.arabicscreenagent.core.safety.SafetyGuard
+import com.aledari.arabicscreenagent.core.safety.SafetyPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -492,9 +495,17 @@ object AiHttpErrorMapper {
 class ConsentGuardedAiProvider(
     private val config: ProviderConfig,
     private val delegate: AiProvider,
-    private val isConsentActive: () -> Boolean = { config.externalScreenSharingApproved }
+    private val isConsentActive: () -> Boolean = { config.externalScreenSharingApproved },
+    private val readCurrentScreen: (suspend (AgentPromptRequest) -> ScreenSnapshot?)? = null
 ) : AiProvider {
     override val providerName: String get() = delegate.providerName
+    private val externalScreenGuard = SafetyGuard(
+        SafetyPolicy(
+            ownPackage = config.ownPackage,
+            externalProviderSelected = true,
+            allowExternalAi = true
+        )
+    )
 
     override fun cancelPending() {
         delegate.cancelPending()
@@ -533,9 +544,44 @@ class ConsentGuardedAiProvider(
                 "تعذر تحديد الحزمة النشطة؛ لن تُرسل نافذة بدون حزمة معروفة إلى مزود خارجي."
             )
         }
+        val packagePolicy = SafetyPolicy(ownPackage = config.ownPackage)
+        if (request.activePackage == config.ownPackage) {
+            return AiDecisionResult.Blocked(
+                "تم حظر إرسال شاشة التطبيق نفسه إلى مزوّد خارجي."
+            )
+        }
+        if (!packagePolicy.isPackageAllowed(request.activePackage)) {
+            return AiDecisionResult.Blocked(
+                "حزمة الشاشة غير موجودة في قائمة السماح الثابتة؛ أُوقف الإرسال الخارجي."
+            )
+        }
         if (request.windowSecurityState == WindowSecurityState.UNREADABLE_OR_RESTRICTED) {
             return AiDecisionResult.Blocked(
                 "تعذّرت قراءة جذر النافذة أو قيّد النظام الوصول إليها؛ تم حظر الإرسال الخارجي."
+            )
+        }
+        if (request.windowSecurityState == WindowSecurityState.UNKNOWN_UNVERIFIABLE_BY_OS) {
+            return AiDecisionResult.Blocked(
+                "لا يستطيع Android التحقق من حالة أمان نافذة التطبيق؛ أُوقف الإرسال الخارجي احتياطياً."
+            )
+        }
+        val liveSnapshot = readCurrentScreen?.invoke(request)
+            ?: return AiDecisionResult.Blocked(
+                "تعذر إعادة التحقق من الشاشة النشطة مباشرة قبل الإرسال؛ لم تُرسل أي بيانات."
+            )
+        when (val screenDecision = externalScreenGuard.inspectScreenBeforeAi(liveSnapshot)) {
+            is com.aledari.arabicscreenagent.core.safety.GuardDecision.StopAndAskUser ->
+                return AiDecisionResult.Blocked(screenDecision.reasonArabic)
+            com.aledari.arabicscreenagent.core.safety.GuardDecision.Allow -> Unit
+        }
+        if (liveSnapshot.activePackage != request.activePackage) {
+            return AiDecisionResult.Blocked(
+                "تغيّرت الحزمة النشطة قبل الإرسال؛ أُوقف إرسال محتوى الشاشة السابق."
+            )
+        }
+        if (liveSnapshot.signature() != request.snapshotSignature) {
+            return AiDecisionResult.Blocked(
+                "تغيّر محتوى الشاشة أو حالتها قبل الإرسال؛ أُوقف إرسال اللقطة القديمة."
             )
         }
         if (!isConsentActive() || cleanKey.isEmpty()) {
@@ -930,7 +976,8 @@ class LocalMapsDryRunProvider : AiProvider {
         }
 
         val normalized = request.sanitizedScreenText.lowercase()
-        val alreadyTypedSearch = request.previousStepsSummary.any { it.contains("أقرب صيدلية") }
+        // Runtime history deliberately records only action categories, never typed content.
+        val alreadyTypedSearch = request.previousStepsSummary.any { it.contains("كتابة نص في الحقل المحدد") }
         val hasPharmacyResult = normalized.contains("صيدلية") &&
             (normalized.contains("اتجاهات") || normalized.contains("directions") || normalized.contains("مفتوح") || normalized.contains("كم") || normalized.contains("دقيقة"))
         if (alreadyTypedSearch && hasPharmacyResult) {
@@ -1022,7 +1069,8 @@ object AiProviderFactory {
     fun create(
         config: ProviderConfig,
         transport: HttpTransport = JavaHttpTransport(config.connectTimeoutMs),
-        isConsentActive: () -> Boolean = { config.externalScreenSharingApproved }
+        isConsentActive: () -> Boolean = { config.externalScreenSharingApproved },
+        readCurrentScreen: (suspend (AgentPromptRequest) -> ScreenSnapshot?)? = null
     ): AiProvider {
         val normalizedConfig = if (config.kind == ProviderKind.OPENROUTER && config.baseUrl.isBlank()) {
             config.copy(baseUrl = ProviderDefaults.OPENROUTER_BASE_URL)
@@ -1035,6 +1083,6 @@ object AiProviderFactory {
             ProviderKind.OPENAI_COMPATIBLE -> OpenAiCompatibleAiProvider(normalizedConfig, transport)
             ProviderKind.GEMINI_REST -> GeminiAiProvider(normalizedConfig, transport)
         }
-        return ConsentGuardedAiProvider(normalizedConfig, raw, isConsentActive)
+        return ConsentGuardedAiProvider(normalizedConfig, raw, isConsentActive, readCurrentScreen)
     }
 }

@@ -26,7 +26,8 @@ class AndroidSpeechCommandClient(
 
     fun startListening(
         onStatusArabic: (String) -> Unit,
-        onResult: (VoiceProcessResult) -> Unit
+        onResult: (VoiceProcessResult) -> Unit,
+        onPartialTranscript: (String) -> Unit = {}
     ) {
         if (!isAvailable()) {
             onResult(
@@ -41,16 +42,25 @@ class AndroidSpeechCommandClient(
         listening = true
         onStatusArabic("جاري تجهيز الميكروفون... (لا تُحفظ التسجيلات الصوتية)")
 
-        val instance = SpeechRecognizer.createSpeechRecognizer(appContext)
+        val instance = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }
+            .getOrElse {
+                listening = false
+                onResult(
+                    VoiceProcessResult.Failure(
+                        "تعذر تجهيز خدمة التعرف على الكلام في هذا الهاتف؛ لم يُنفّذ أي إجراء."
+                    )
+                )
+                return
+            }
         recognizer = instance
         instance.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                if (!listening) return
+                if (!isCurrentSession(instance)) return
                 onStatusArabic("تحدث الآن بأمرك العربي... (اضغط مجدداً لإلغاء الاستماع)")
             }
 
             override fun onBeginningOfSpeech() {
-                if (!listening) return
+                if (!isCurrentSession(instance)) return
                 onStatusArabic("جاري الاستماع لأمرك الصوتي...")
             }
 
@@ -60,25 +70,29 @@ class AndroidSpeechCommandClient(
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
             override fun onEndOfSpeech() {
-                if (!listening) return
+                if (!isCurrentSession(instance)) return
                 onStatusArabic("انتهى الكلام؛ جاري تحويل الصوت إلى نص...")
             }
 
             override fun onError(error: Int) {
-                val wasListening = listening
+                if (!isCurrentSession(instance)) return
                 destroyInternal()
-                if (wasListening) {
-                    onResult(VoiceCommandProcessor.mapRecognizerError(error))
-                }
+                onResult(VoiceCommandProcessor.mapRecognizerError(error))
             }
 
             override fun onResults(results: Bundle?) {
+                if (!isCurrentSession(instance)) return
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 destroyInternal()
                 onResult(VoiceCommandProcessor.processRecognitionMatches(matches))
             }
 
-            override fun onPartialResults(partialResults: Bundle?) = Unit
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (!isCurrentSession(instance)) return
+                val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val transcript = VoiceCommandProcessor.firstUsableTranscript(matches).take(MAX_PREVIEW_LENGTH)
+                if (transcript.isNotBlank()) onPartialTranscript(transcript)
+            }
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
@@ -87,17 +101,17 @@ class AndroidSpeechCommandClient(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
         }
 
         runCatching {
             instance.startListening(intent)
-        }.onFailure { err ->
+        }.onFailure {
             destroyInternal()
             onResult(
                 VoiceProcessResult.Failure(
-                    "تعذر بدء خدمة التعرف على الكلام (${err.message ?: "خطأ غير متوقع"})؛ لم يُنفّذ أي إجراء."
+                    "تعذر بدء خدمة التعرف على الكلام؛ لم يُنفّذ أي إجراء."
                 )
             )
         }
@@ -107,11 +121,18 @@ class AndroidSpeechCommandClient(
         destroyInternal()
     }
 
+    private fun isCurrentSession(instance: SpeechRecognizer): Boolean =
+        listening && recognizer === instance
+
     private fun destroyInternal() {
         listening = false
         val current = recognizer ?: return
         recognizer = null
         runCatching { current.cancel() }
         runCatching { current.destroy() }
+    }
+
+    companion object {
+        private const val MAX_PREVIEW_LENGTH = 300
     }
 }
